@@ -327,7 +327,7 @@ class EventTransactionController extends Controller
                         $builder->where('beneficiary_name', 'like', "%{$search}%")
                             ->orWhere('beneficiary_phone_number', 'like', "%{$search}%")
                             ->orWhere('event_type_name', 'like', "%{$search}%")
-                            ->orWhere('id', 'like', "%{$search}%")
+                            ->orWhere('id', '=', "%{$search}%")
                             ->orWhere('event_category_name', 'like', "%{$search}%");
                     });
                 }
