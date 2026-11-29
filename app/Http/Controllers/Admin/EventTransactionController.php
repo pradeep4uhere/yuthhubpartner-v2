@@ -320,19 +320,29 @@ class EventTransactionController extends Controller
              */
             private function applyAdvancedFilters($query, array $filters): void
             {
+                // Apply global search across transaction ID, mobile number and text fields.
                 if (!empty($filters['search'])) {
                     $search = trim($filters['search']);
 
                     $query->where(function ($builder) use ($search) {
-                        $builder->where('beneficiary_name', 'like', "%{$search}%")
-                            ->orWhere('beneficiary_phone_number', 'like', "%{$search}%")
-                            ->orWhere('event_type_name', 'like', "%{$search}%")
-                            ->orWhere('event_category_name', 'like', "%{$search}%");
 
-                              // Search exact transaction ID when numeric ID is entered.
-                            if (ctype_digit($search)) {
-                                $builder->orWhere('id', (int) $search);
-                            }
+                        // Search exact transaction ID for numeric input shorter than 10 digits.
+                        if (ctype_digit($search) && strlen($search) < 10) {
+                            $builder->where('id', (int) $search);
+                        }
+
+                        // Search beneficiary mobile number for 10-digit numeric input.
+                        elseif (ctype_digit($search) && strlen($search) === 10) {
+                            $builder->where('beneficiary_phone_number', 'like', "%{$search}%");
+                        }
+
+                        // Search text across beneficiary and event details.
+                        else {
+                            $builder->where('beneficiary_name', 'like', "%{$search}%")
+                                ->orWhere('beneficiary_phone_number', 'like', "%{$search}%")
+                                ->orWhere('event_type_name', 'like', "%{$search}%")
+                                ->orWhere('event_category_name', 'like', "%{$search}%");
+                        }
                     });
                 }
 
