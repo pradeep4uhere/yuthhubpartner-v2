@@ -4,15 +4,14 @@ namespace App\Jobs;
 
 use App\Models\LearnerSyncLog;
 use Illuminate\Bus\Queueable;
+use Illuminate\Console\Command;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Artisan;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Console\Command;
-
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 class LearnerSyncJob implements ShouldQueue
@@ -39,14 +38,16 @@ class LearnerSyncJob implements ShouldQueue
         $this->onQueue('learner-sync');
     }
 
-   /**
-   *  Execute the existing Artisan learner synchronization command.
-   */
+    /**
+     * Execute the existing Artisan learner synchronization command.
+     */
     public function handle(): void
     {
         try {
-            $syncLog = LearnerSyncLog::where('run_id', $this->runId)->firstOrFail();
+            $syncLog = LearnerSyncLog::where('run_id', $this->runId)
+                ->firstOrFail();
 
+            // Do not execute a run that is no longer active.
             if ($syncLog->status !== 'running') {
                 return;
             }
@@ -59,16 +60,27 @@ class LearnerSyncJob implements ShouldQueue
                 $arguments['--full'] = true;
             }
 
+            // Execute the learner synchronization command.
             $exitCode = Artisan::call('learners:sync', $arguments);
 
-            if ($exitCode !== Artisan::SUCCESS) {
+            // Use Laravel Command constants, not Artisan facade constants.
+            if ($exitCode !== Command::SUCCESS) {
                 $syncLog->refresh();
 
                 if ($syncLog->status === 'running') {
+                    $startedAt = $syncLog->started_at
+                        ? \Carbon\Carbon::parse($syncLog->started_at)
+                        : now();
+
                     $syncLog->update([
                         'status' => 'failed',
                         'completed_at' => now(),
-                        'error_message' => 'Learner synchronization command returned a failure status.',
+                        'duration_seconds' => max(
+                            0,
+                            now()->timestamp - $startedAt->timestamp
+                        ),
+                        'error_message' => $syncLog->error_message
+                            ?: 'Learner synchronization command returned a failure status.',
                     ]);
                 }
 
@@ -76,11 +88,18 @@ class LearnerSyncJob implements ShouldQueue
                     'Learner synchronization failed. Check the synchronization log for details.'
                 );
             }
+
+            // Verify that the command actually completed the run.
+            $syncLog->refresh();
+
+            if ($syncLog->status !== 'completed') {
+                throw new \RuntimeException(
+                    'Learner synchronization command exited successfully, but the run is not marked completed.'
+                );
+            }
         } finally {
             // Release the synchronization lock only when it belongs to this run.
-            if (Cache::get('learner_sync_active_run') === $this->runId) {
-                Cache::forget('learner_sync_active_run');
-            }
+            $this->releaseSyncLock();
         }
     }
 
@@ -89,20 +108,42 @@ class LearnerSyncJob implements ShouldQueue
      */
     public function failed(Throwable $exception): void
     {
-        LearnerSyncLog::where('run_id', $this->runId)
+        $syncLog = LearnerSyncLog::where('run_id', $this->runId)
             ->where('status', 'running')
-            ->update([
+            ->first();
+
+        if ($syncLog) {
+            $startedAt = $syncLog->started_at
+                ? \Carbon\Carbon::parse($syncLog->started_at)
+                : now();
+
+            $syncLog->update([
                 'status' => 'failed',
                 'completed_at' => now(),
+                'duration_seconds' => max(
+                    0,
+                    now()->timestamp - $startedAt->timestamp
+                ),
                 'error_message' => $exception->getMessage(),
             ]);
+        }
 
         Log::error('Learner synchronization queue job failed.', [
             'run_id' => $this->runId,
             'error' => $exception->getMessage(),
+            'file' => $exception->getFile(),
+            'line' => $exception->getLine(),
         ]);
 
         // Release the lock when the queued job fails.
+        $this->releaseSyncLock();
+    }
+
+    /**
+     * Release the active synchronization lock only if it belongs to this run.
+     */
+    private function releaseSyncLock(): void
+    {
         if (Cache::get('learner_sync_active_run') === $this->runId) {
             Cache::forget('learner_sync_active_run');
         }
