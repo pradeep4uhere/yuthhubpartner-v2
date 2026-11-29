@@ -763,24 +763,29 @@ public function handle(): int
 
 
 
+
         /**
          * Refresh the sync heartbeat only while the synchronization run remains active.
          */
         private function refreshHeartbeat(LearnerSyncLog $syncRun): void
         {
-            $updated = LearnerSyncLog::query()
+            $query = LearnerSyncLog::query()
                 ->where('id', $syncRun->id)
-                ->where('status', 'running')
-                ->update([
-                    'updated_at' => now(),
-                ]);
+                ->where('status', 'running');
 
-            if (!$updated) {
+            $updated = (clone $query)->update([
+                'updated_at' => now(),
+            ]);
+
+            // MySQL may return zero when updated_at already contains the same timestamp.
+            // Treat that as a valid heartbeat if the run is still running.
+            if (!$updated && !(clone $query)->exists()) {
                 throw new \RuntimeException(
                     'Learner synchronization has been stopped or marked failed.'
                 );
             }
         }
+
 
 
 
