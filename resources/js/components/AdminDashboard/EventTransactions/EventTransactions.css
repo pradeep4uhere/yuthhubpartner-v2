@@ -799,6 +799,26 @@
         width: 100%;
         justify-content: flex-end;
     }
+
+    .aet-directory-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
+@media (max-width: 480px) {
+    .aet-directory-actions {
+        width: 100%;
+        justify-content: space-between;
+        gap: 10px;
+    }
+
+    .aet-export-message {
+        margin-right: 15px;
+        margin-left: 15px;
+    }
+}
+
+
 }
 
 @media (max-width: 480px) {
@@ -1376,4 +1396,70 @@
 .aet-actions .aet-action-button:focus-visible {
     outline: 3px solid rgba(59, 130, 246, .25);
     outline-offset: 2px;
+}
+
+/* Directory header actions */
+.aet-directory-actions {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    flex-shrink: 0;
+}
+
+.aet-export-button {
+    display: inline-flex;
+    min-height: 39px;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 0 15px;
+    border: 1px solid #245fae;
+    border-radius: 8px;
+    background: #2865b8;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: pointer;
+    box-shadow: 0 3px 8px rgba(40, 101, 184, .16);
+    transition: all .2s ease;
+}
+
+.aet-export-button:hover:not(:disabled) {
+    background: #194f96;
+    border-color: #194d91;
+    transform: translateY(-1px);
+}
+
+.aet-export-button:disabled {
+    opacity: .65;
+    cursor: not-allowed;
+}
+
+.aet-export-message {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    margin: 12px 28px 0;
+    padding: 11px 14px;
+    border-radius: 8px;
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.aet-export-success {
+    color: #176b45;
+    background: #edf9f2;
+    border: 1px solid #ccebd8;
+}
+
+.aet-export-error {
+    color: #b42318;
+    background: #fff1f0;
+    border: 1px solid #f5d0cc;
+}
+
+.aet-export-message svg {
+    flex-shrink: 0;
+    margin-top: 1px;
 }

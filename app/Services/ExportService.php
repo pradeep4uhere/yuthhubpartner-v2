@@ -6,11 +6,13 @@ use App\Models\Export;
 use Illuminate\Database\Eloquent\Model;
 use InvalidArgumentException;
 use App\Jobs\ProcessExportJob;
+use App\Models\Admin;
 
 class ExportService
 {
+
     /**
-     * Create a central export request.
+     * Create a central export request and dispatch it to the appropriate queue.
      */
     public function create(Model $requester, array $data): Export
     {
@@ -29,7 +31,17 @@ class ExportService
             'estimated_seconds_remaining' => null,
         ]);
 
-        ProcessExportJob::dispatch($export->id);
+        // Isolate Admin transaction exports from other module queues.
+        if (
+            $requester instanceof Admin &&
+            $data['type'] === 'transactions'
+        ) {
+            ProcessExportJob::dispatch($export->id)
+                ->onQueue('admin-exports');
+        } else {
+            // Preserve the existing default queue for all other exports.
+            ProcessExportJob::dispatch($export->id);
+        }
 
         return $export;
     }

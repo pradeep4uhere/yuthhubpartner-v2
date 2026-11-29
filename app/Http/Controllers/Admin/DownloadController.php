@@ -9,14 +9,29 @@ use App\Models\Export;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Artisan;
 use App\Models\Download;
+use App\Models\Admin;
 
 class DownloadController extends Controller
 {
 
 
-   public function process(Export $export)
+   /**
+     * Process the requested export from its appropriate queue.
+     */
+    public function process(Export $export)
     {
-        if (!in_array($export->status, ['queued', 'failed'])) {
+        $admin = auth('admin')->user();
+
+        abort_unless($admin, 403);
+
+        // Ensure that the export belongs to the logged-in Admin.
+        abort_unless(
+            $export->requested_by_type === Admin::class &&
+            (int) $export->requested_by_id === (int) $admin->id,
+            403
+        );
+
+        if (!in_array($export->status, ['queued', 'failed'], true)) {
             return back()->with(
                 'error',
                 'This export cannot be processed in its current status.'
@@ -24,20 +39,40 @@ class DownloadController extends Controller
         }
 
         try {
+            // Process Admin transactions separately from other module jobs.
+            $queue = $export->type === 'transactions'
+                ? 'admin-exports'
+                : 'default';
 
             Artisan::call('queue:work', [
+                '--queue' => $queue,
                 '--once' => true,
                 '--tries' => 1,
-                '--timeout' => 120,
+                '--timeout' => 1800,
             ]);
+
+            // Refresh the export status after processing.
+            $export->refresh();
+
+            if ($export->status === 'completed') {
+                return back()->with(
+                    'success',
+                    'Export completed successfully. You can now download the file.'
+                );
+            }
+
+            if ($export->status === 'failed') {
+                return back()->with(
+                    'error',
+                    'Export failed: ' . $export->error_message
+                );
+            }
 
             return back()->with(
                 'success',
-                'Queue processing started. Please refresh the page shortly.'
+                'Export processing started. Please refresh the page shortly.'
             );
-
         } catch (\Throwable $e) {
-
             return back()->with(
                 'error',
                 'Queue processing failed: ' . $e->getMessage()

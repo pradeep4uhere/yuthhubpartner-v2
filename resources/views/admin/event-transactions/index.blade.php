@@ -160,6 +160,7 @@
         data-filter-options-url="{{ route('admin.event-transactions.filter-options') }}"
         data-csrf-token="{{ csrf_token() }}"
         data-dashboard-url="{{ route('admin.dashboard') }}"
+        data-export-url="{{ route('admin.event-transactions.export') }}"
     ></div>
 
 </div>

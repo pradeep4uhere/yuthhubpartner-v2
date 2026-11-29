@@ -23,17 +23,21 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Validation\Rule;
 use Illuminate\Support\Facades\Storage;
 use Carbon\Carbon;
+use App\Services\AdminEventTransactionFilterService;
+use App\Services\ExportService;
 
 class EventTransactionController extends Controller
 {
     public function __construct(
-        protected EventTransactionService $service
+            protected EventTransactionService $service,
+            protected AdminEventTransactionFilterService $transactionFilterService,
+            protected ExportService $exportService
     ) {
     }
 
-    /**
-     * Display a listing of event transactions.
-     */
+        /**
+         * Display a listing of event transactions.
+         */
 
         public function index(Request $request): View
         {
@@ -248,7 +252,8 @@ class EventTransactionController extends Controller
                     'fieldAgent:id,name,sakhi_id',
                 ]);
 
-            $this->applyAdvancedFilters($query, $validated);
+            //$this->applyAdvancedFilters($query, $validated);
+            $this->transactionFilterService->apply($query, $validated);
 
             // Calculate summary counts using all filtered records, before pagination.
             $summaryQuery = clone $query;
@@ -320,82 +325,7 @@ class EventTransactionController extends Controller
              */
             private function applyAdvancedFilters($query, array $filters): void
             {
-                // Apply global search across transaction ID, mobile number and text fields.
-                if (!empty($filters['search'])) {
-                    $search = trim($filters['search']);
 
-                    $query->where(function ($builder) use ($search) {
-
-                        // Search exact transaction ID for numeric input shorter than 10 digits.
-                        if (ctype_digit($search) && strlen($search) < 10) {
-                            $builder->where('id', (int) $search);
-                        }
-
-                        // Search beneficiary mobile number for 10-digit numeric input.
-                        elseif (ctype_digit($search) && strlen($search) === 10) {
-                            $builder->where('beneficiary_phone_number', 'like', "%{$search}%");
-                        }
-
-                        // Search text across beneficiary and event details.
-                        else {
-                            $builder->where('beneficiary_name', 'like', "%{$search}%")
-                                ->orWhere('beneficiary_phone_number', 'like', "%{$search}%")
-                                ->orWhere('event_type_name', 'like', "%{$search}%")
-                                ->orWhere('event_category_name', 'like', "%{$search}%");
-                        }
-                    });
-                }
-
-                if (!empty($filters['beneficiary_name'])) {
-                    $query->where(
-                        'beneficiary_name',
-                        'like',
-                        '%' . trim($filters['beneficiary_name']) . '%'
-                    );
-                }
-
-                if (!empty($filters['mobile'])) {
-                    $query->where(
-                        'beneficiary_phone_number',
-                        'like',
-                        '%' . trim($filters['mobile']) . '%'
-                    );
-                }
-
-                if (!empty($filters['event_type_id'])) {
-                    $query->where('event_master_type_id', $filters['event_type_id']);
-                }
-
-                if (!empty($filters['event_category'])) {
-                    $query->where('event_category_name', $filters['event_category']);
-                }
-
-                foreach ([
-                    'partner_id' => 'partner_id',
-                    'partner_center_id' => 'partner_center_id',
-                    'placement_partner_id' => 'partner_placement_user_id',
-                    'field_agent_id' => 'field_agent_id',
-                ] as $filter => $column) {
-                    if (!empty($filters[$filter])) {
-                        $query->where($column, $filters[$filter]);
-                    }
-                }
-
-                if (!empty($filters['workflow_status'])) {
-                    $query->where('workflow_status', $filters['workflow_status']);
-                }
-
-                if (!empty($filters['review_status'])) {
-                    $query->where('review_status', $filters['review_status']);
-                }
-
-                if (!empty($filters['date_from'])) {
-                    $query->whereDate('event_create_date', '>=', $filters['date_from']);
-                }
-
-                if (!empty($filters['date_to'])) {
-                    $query->whereDate('event_create_date', '<=', $filters['date_to']);
-                }
 
             }
 
@@ -871,6 +801,48 @@ class EventTransactionController extends Controller
             'message' => 'Event transaction details loaded successfully.',
             'data' => $data,
         ]);
+    }
+
+
+    /**
+     * Queue an Admin or Super Admin Event Transactions export using the applied filters.
+     */
+    public function export(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'search' => ['nullable', 'string', 'max:150'],
+            'beneficiary_name' => ['nullable', 'string', 'max:150'],
+            'mobile' => ['nullable', 'string', 'max:30'],
+            'event_type_id' => ['nullable', 'string', 'max:50'],
+            'event_category' => ['nullable', 'string', 'max:150'],
+            'partner_id' => ['nullable', 'integer'],
+            'partner_center_id' => ['nullable', 'integer'],
+            'placement_partner_id' => ['nullable', 'integer'],
+            'field_agent_id' => ['nullable', 'integer'],
+            'workflow_status' => ['nullable', 'string', 'max:50'],
+            'review_status' => ['nullable', 'string', 'max:50'],
+            'date_from' => ['nullable', 'date'],
+            'date_to' => ['nullable', 'date', 'after_or_equal:date_from'],
+        ]);
+
+        $admin = auth('admin')->user();
+
+        abort_unless($admin, 403, 'Unauthorized export request.');
+
+        $export = $this->exportService->create($admin, [
+            'type' => 'transactions',
+            'scope_type' => 'system',
+            'scope_id' => null,
+            'title' => 'Admin Event Transactions Export',
+            'filters' => $validated,
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Event Transactions export has been queued successfully. You can download it from Admin Downloads.',
+            'export_id' => $export->id,
+            'status' => $export->status,
+        ], 202);
     }
 
 

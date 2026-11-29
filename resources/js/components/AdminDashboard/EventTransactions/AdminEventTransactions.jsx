@@ -19,6 +19,7 @@ import {
     Clock3,
     Layers3,
     XCircle,
+    Download,
 } from "lucide-react";
 
 import "./EventTransactions.css";
@@ -107,6 +108,7 @@ function getStatusClass(value) {
 export default function AdminEventTransactions({
     listingUrl,
     filterOptionsUrl,
+    exportUrl,
     csrfToken,
 }) {
     const [draftFilters, setDraftFilters] = useState(INITIAL_FILTERS);
@@ -114,6 +116,9 @@ export default function AdminEventTransactions({
     const [filterOptions, setFilterOptions] = useState({});
     const [transactions, setTransactions] = useState([]);
     const [selectedTransactionId, setSelectedTransactionId] = useState(null);
+    const [exporting, setExporting] = useState(false);
+    const [exportMessage, setExportMessage] = useState("");
+    const [exportError, setExportError] = useState("");
     const [meta, setMeta] = useState({
         current_page: 1,
         last_page: 1,
@@ -136,6 +141,51 @@ export default function AdminEventTransactions({
     const [filtersOpen, setFiltersOpen] = useState(false);
     const [page, setPage] = useState(1);
     const [deletingId, setDeletingId] = useState(null);
+
+    /**
+     * Queue an Event Transactions export using all records matching the applied filters.
+     */
+    const exportTransactions = useCallback(async () => {
+        if (!exportUrl || exporting) {
+            return;
+        }
+
+        try {
+            setExporting(true);
+            setExportMessage("");
+            setExportError("");
+
+            const response = await fetch(exportUrl, {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {
+                    Accept: "application/json",
+                    "Content-Type": "application/json",
+                    "X-CSRF-TOKEN": csrfToken,
+                    "X-Requested-With": "XMLHttpRequest",
+                },
+                body: JSON.stringify(appliedFilters),
+            });
+
+            const result = await response.json();
+
+            if (!response.ok) {
+                throw new Error(
+                    result.message ||
+                        "Unable to queue Event Transactions export.",
+                );
+            }
+
+            setExportMessage(
+                result.message ||
+                    "Export queued successfully. Check Admin Downloads.",
+            );
+        } catch (requestError) {
+            setExportError(requestError.message);
+        } finally {
+            setExporting(false);
+        }
+    }, [exportUrl, exporting, csrfToken, appliedFilters]);
 
     /**
      * Load advanced search dropdown options from Laravel.
@@ -448,20 +498,65 @@ export default function AdminEventTransactions({
                         <span className="aet-eyebrow">
                             TRANSACTION DIRECTORY
                         </span>
+
                         <h2>All Event Transactions</h2>
+
                         <p>
                             Search, filter and manage event submissions from one
                             place.
                         </p>
                     </div>
 
-                    <div className="aet-total">
-                        <span>
-                            {Number(meta.total || 0).toLocaleString("en-IN")}
-                        </span>
-                        <small>Matching records</small>
+                    <div className="aet-directory-actions">
+                        <div className="aet-total">
+                            <span>
+                                {Number(meta.total || 0).toLocaleString(
+                                    "en-IN",
+                                )}
+                            </span>
+                            <small>Matching records</small>
+                        </div>
+
+                        <button
+                            type="button"
+                            className="aet-export-button"
+                            onClick={exportTransactions}
+                            disabled={exporting || !exportUrl}
+                        >
+                            {exporting ? (
+                                <LoaderCircle size={16} className="aet-spin" />
+                            ) : (
+                                <Download size={16} />
+                            )}
+
+                            {exporting
+                                ? "Queuing..."
+                                : activeFilters.length > 0
+                                  ? "Export Filtered"
+                                  : "Export All"}
+                        </button>
                     </div>
                 </div>
+
+                {exportMessage && (
+                    <div
+                        className="aet-export-message aet-export-success"
+                        role="status"
+                    >
+                        <CheckCircle2 size={16} />
+                        <span>{exportMessage}</span>
+                    </div>
+                )}
+
+                {exportError && (
+                    <div
+                        className="aet-export-message aet-export-error"
+                        role="alert"
+                    >
+                        <XCircle size={16} />
+                        <span>{exportError}</span>
+                    </div>
+                )}
 
                 <div className="aet-search-row">
                     <div className="aet-search-box">

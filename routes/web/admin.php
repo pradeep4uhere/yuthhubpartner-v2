@@ -348,6 +348,9 @@ Route::prefix('admin')->name('admin.')->group(function (): void {
         )->name('admin.dashboard.transaction-activity');
 
 
+        // Export all matching transactions.
+        Route::post('/event-transactions/export', [EventTransactionController::class, 'export'])->name('event-transactions.export');
+
         // React transaction listing data with advanced filters.
         Route::get('/event-transactions/data', [EventTransactionController::class, 'data'])
             ->name('event-transactions.data');
@@ -370,6 +373,8 @@ Route::prefix('admin')->name('admin.')->group(function (): void {
 
         Route::post('/event-transactions/{eventTransaction}/reject', [EventTransactionController::class, 'reject'])
             ->name('event-transactions.reject');
+
+
 
 
         /*
