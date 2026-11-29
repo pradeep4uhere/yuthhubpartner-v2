@@ -94,6 +94,7 @@ class EventTransactionService
         });
     }
 
+
         /**
          * Update transaction fields and optionally process an Admin status change.
          */
@@ -109,17 +110,24 @@ class EventTransactionService
                 $user,
                 $actorType
             ) {
-                // Keep the current transaction fresh inside the transaction.
+                // Lock and fetch the latest transaction record.
                 $transaction = EventTransaction::whereKey($transaction->getKey())
                     ->lockForUpdate()
                     ->firstOrFail();
 
+                // Capture requested status values before removing them from ordinary data.
                 $requestedReviewStatus = $data['review_status'] ?? null;
                 $requestedWorkflowStatus = $data['workflow_status'] ?? null;
                 $comment = $data['comment'] ?? null;
 
+                // Identify whether this request is a Field Agent resubmission.
                 $isResubmission = (bool) ($data['_is_resubmission'] ?? false);
 
+                // Capture original statuses before updating any fields.
+                $oldWorkflowStatus = $transaction->workflow_status;
+                $oldReviewStatus = $transaction->review_status;
+
+                // Remove workflow-only fields from ordinary transaction updates.
                 unset(
                     $data['_is_resubmission'],
                     $data['review_status'],
@@ -127,12 +135,10 @@ class EventTransactionService
                     $data['comment']
                 );
 
-                // Capture old field values before changing anything.
+                // Capture original values for audit logging.
                 $oldValues = $transaction->only(array_keys($data));
-                $oldWorkflowStatus = $transaction->workflow_status;
-                $oldReviewStatus = $transaction->review_status;
 
-                // Map form fields to database columns.
+                // Map form fields to their corresponding database columns.
                 if (array_key_exists('field_type', $data)) {
                     $data['field_type_id'] = $data['field_type'];
                     unset($data['field_type']);
@@ -143,24 +149,59 @@ class EventTransactionService
                     unset($data['industry_type']);
                 }
 
-                // Update ordinary fields first.
-                // Update ordinary fields first.
+                // Update ordinary transaction fields first.
                 if (!empty($data)) {
                     $transaction->update($data);
                 }
 
-                // Only Field Agent resubmissions transition back to Submitted.
+                /*
+                |--------------------------------------------------------------------------
+                | Repair Missing Submission Date
+                |--------------------------------------------------------------------------
+                | If an already Submitted activity has a NULL submission date,
+                | populate it when the Field Agent edits the activity.
+                | Existing submission dates are never overwritten.
+                |--------------------------------------------------------------------------
+                */
+                if (
+                    $actorType === 'fieldAgent' &&
+                    strtolower(trim((string) $oldWorkflowStatus)) === 'submitted' &&
+                    $requestedWorkflowStatus === null &&
+                    $requestedReviewStatus === null &&
+                    empty($transaction->event_date_submitted)
+                ) {
+                    $transaction->event_date_submitted = now()->toDateString();
+                    $transaction->save();
+                }
+
+                /*
+                |--------------------------------------------------------------------------
+                | Handle Field Agent Resubmission
+                |--------------------------------------------------------------------------
+                | Returned or Rejected activities can be resubmitted by the Field Agent.
+                | Record the latest submission date during resubmission.
+                |--------------------------------------------------------------------------
+                */
                 if (
                     $isResubmission &&
                     $actorType === 'fieldAgent' &&
                     $requestedReviewStatus === null &&
                     $requestedWorkflowStatus === null
                 ) {
-                    $transaction->workflow_status = EventTransactionStatus::SUBMITTED;
-                    $transaction->save();
+                    $originalStatus = strtolower(trim((string) $oldWorkflowStatus));
+
+                    if (in_array($originalStatus, ['returned', 'rejected'], true)) {
+                        $transaction->workflow_status = EventTransactionStatus::SUBMITTED;
+                        $transaction->event_date_submitted = now()->toDateString();
+                        $transaction->save();
+                    } else {
+                        throw new RuntimeException(
+                            'Only Returned or Rejected activities can be resubmitted.'
+                        );
+                    }
                 }
 
-                // Process a requested status through the dedicated workflow methods.
+                // Process requested review status through centralized workflow methods.
                 if ($requestedReviewStatus !== null) {
                     switch ($requestedReviewStatus) {
                         case 'Open':
@@ -197,21 +238,21 @@ class EventTransactionService
                             );
                             break;
 
-                       case 'Pending':
+                        case 'Pending':
+
                             /*
                             |--------------------------------------------------------------------------
-                            | Set Review Status to Pending
+                            | Handle Pending Review Status
                             |--------------------------------------------------------------------------
-                            | Submitted activities can remain Submitted while their review status
-                            | changes to Pending. Other eligible workflow statuses reopen as needed.
+                            | A Submitted activity remains Submitted when its review
+                            | status changes to Pending.
+                            |--------------------------------------------------------------------------
                             */
                             $currentWorkflowStatus = strtolower(trim(
                                 (string) $transaction->workflow_status
                             ));
 
                             if ($currentWorkflowStatus === EventTransactionStatus::SUBMITTED) {
-                                // Workflow remains Submitted; update review status through the
-                                // centralized status service so the audit log is preserved.
                                 $transaction = $this->changeStatus(
                                     transaction: $transaction,
                                     newWorkflowStatus: EventTransactionStatus::SUBMITTED,
@@ -256,64 +297,72 @@ class EventTransactionService
                                 'Invalid review status: ' . $requestedReviewStatus
                             );
                     }
-                } else/*
+                } elseif ($requestedWorkflowStatus !== null) {
+
+                    /*
                     |--------------------------------------------------------------------------
                     | Handle Explicit Workflow Status Changes
                     |--------------------------------------------------------------------------
-                    | Validate Draft -> Submitted against the original status captured
-                    | before any updates, and preserve the centralized audit logging.
+                    | Field Agent is allowed to submit a Draft activity.
+                    | Other workflow transitions must use dedicated workflow methods.
+                    |--------------------------------------------------------------------------
                     */
-                    if ($requestedWorkflowStatus !== null) {
-                        $originalStatus = strtolower(trim(
-                            (string) $oldWorkflowStatus
-                        ));
+                    $originalStatus = strtolower(trim(
+                        (string) $oldWorkflowStatus
+                    ));
 
-                        $targetStatus = strtolower(trim(
-                            (string) $requestedWorkflowStatus
-                        ));
+                    $targetStatus = strtolower(trim(
+                        (string) $requestedWorkflowStatus
+                    ));
 
-                        $isAllowedDraftSubmission =
-                            $actorType === 'fieldAgent'
-                            && $originalStatus === EventTransactionStatus::DRAFT
-                            && $targetStatus === EventTransactionStatus::SUBMITTED;
+                    $isAllowedDraftSubmission =
+                        $actorType === 'fieldAgent' &&
+                        $originalStatus === EventTransactionStatus::DRAFT &&
+                        $targetStatus === EventTransactionStatus::SUBMITTED;
 
-                        if ($isAllowedDraftSubmission) {
-                            $transaction->workflow_status = EventTransactionStatus::SUBMITTED;
-                            $transaction->save();
-                        } elseif (
-                            $targetStatus !== strtolower(trim(
-                                (string) $transaction->workflow_status
-                            ))
-                        ) {
-                            throw new RuntimeException(
-                                'Workflow status must be changed through a dedicated workflow action.'
-                            );
-                        }
+                    if ($isAllowedDraftSubmission) {
+
+                        /*
+                        |--------------------------------------------------------------------------
+                        | Handle Draft Submission
+                        |--------------------------------------------------------------------------
+                        | Record the date when the Field Agent submits the Draft.
+                        |--------------------------------------------------------------------------
+                        */
+                        $transaction->workflow_status = EventTransactionStatus::SUBMITTED;
+                        $transaction->event_date_submitted = now()->toDateString();
+                        $transaction->save();
+
+                    } elseif (
+                        $targetStatus !== strtolower(trim(
+                            (string) $transaction->workflow_status
+                        ))
+                    ) {
+                        throw new RuntimeException(
+                            'Workflow status must be changed through a dedicated workflow action.'
+                        );
                     }
+                }
 
+                // Reload the transaction after all updates.
                 $transaction = $transaction->fresh();
 
                 /*
                 |--------------------------------------------------------------------------
-                | Log Ordinary Field Updates and Workflow Transitions
+                | Log Ordinary Field Updates
                 |--------------------------------------------------------------------------
-                | Record the operation when either regular fields or the workflow status
-                | changed, so a status-only submission is not omitted from the audit log.
+                | Preserve the existing centralized audit logging.
+                |--------------------------------------------------------------------------
                 */
-                $workflowStatusChanged =
-                    strtolower(trim((string) $oldWorkflowStatus)) !==
-                    strtolower(trim((string) $transaction->workflow_status));
-
-                // Log ordinary field changes. Workflow methods log their own status changes.
                 if (!empty($data)) {
                     $this->createLog(
                         transaction: $transaction,
                         action: (
-                                    $isResubmission &&
-                                    $actorType === 'fieldAgent' &&
-                                    $requestedReviewStatus === null &&
-                                    $requestedWorkflowStatus === null
-                                ) ? 'resubmitted' : 'updated',
+                            $isResubmission &&
+                            $actorType === 'fieldAgent' &&
+                            $requestedReviewStatus === null &&
+                            $requestedWorkflowStatus === null
+                        ) ? 'resubmitted' : 'updated',
                         oldStatus: $oldWorkflowStatus,
                         newStatus: $transaction->workflow_status,
                         user: $user,
@@ -336,6 +385,7 @@ class EventTransactionService
                 return $transaction->fresh();
             });
         }
+
 
     /**
      * Submit Draft transaction.

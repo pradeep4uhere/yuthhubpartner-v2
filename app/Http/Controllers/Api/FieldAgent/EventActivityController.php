@@ -467,49 +467,56 @@ public function show(Request $request, int $id): JsonResponse
 
 
 
-        /**
-         * Update editable details of an activity belonging to the
-         * authenticated Field Agent.
-         */
-       public function update(Request $request, int $id): JsonResponse
-        {
-            $agent = $request->user('field_agent');
+    /**
+     * Update editable details of an activity belonging to the authenticated Field Agent.
+     *
+     * Validates event details, maps monthly income to event_value, handles document
+     * uploads, processes valid workflow transitions, and delegates persistence
+     * and audit logging to EventTransactionService.
+     *
+     * @param Request $request
+     * @param int $id
+     * @return JsonResponse
+     */
+    public function update(Request $request, int $id): JsonResponse
+    {
+        // Resolve the authenticated Field Agent.
+        $agent = $request->user('field_agent');
 
-            if (!$agent) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Unauthenticated Field Agent.',
-                ], 401);
-            }
+        if (!$agent) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Unauthenticated Field Agent.',
+            ], 401);
+        }
 
-            $activity = EventTransaction::query()
-                ->where('field_agent_id', $agent->getAuthIdentifier())
-                ->find($id);
+        // Find only an activity owned by the authenticated Field Agent.
+        $activity = EventTransaction::query()
+            ->where('field_agent_id', $agent->getAuthIdentifier())
+            ->find($id);
 
-            if (!$activity) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Activity not found.',
-                ], 404);
-            }
+        if (!$activity) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Activity not found.',
+            ], 404);
+        }
 
-            $workflowStatus = strtolower(trim(
-                (string) $activity->workflow_status
-            ));
+        $currentWorkflowStatus = strtolower(trim(
+            (string) $activity->workflow_status
+        ));
 
+        // Allow editing only for these workflow statuses.
+        $editableStatuses = [
+            'draft',
+            'submitted',
+            'resubmitted',
+            'returned',
+            'rejected',
+            'under_review',
+        ];
 
-
-
-            $editableStatuses = [
-                'draft',
-                'submitted',
-                'resubmitted',
-                'returned',
-                'rejected',
-                'under_review',
-            ];
-
-           if (!in_array($workflowStatus, $editableStatuses, true)) {
+        if (!in_array($currentWorkflowStatus, $editableStatuses, true)) {
             return response()->json([
                 'success' => false,
                 'message' => 'This activity cannot be edited in its current workflow status.',
@@ -517,195 +524,244 @@ public function show(Request $request, int $id): JsonResponse
             ], 422);
         }
 
-            $validated = $request->validate([
-                'learner_id' => [
-                    'required',
-                    'integer',
-                    'exists:learners,id',
-                ],
+        // Validate the editable event fields and uploaded documents.
+        $validated = $request->validate([
+            'learner_id' => [
+                'required',
+                'integer',
+                'exists:learners,id',
+            ],
 
-                'event_master_id' => [
-                    'required',
-                    'integer',
-                    'exists:event_master,id',
-                ],
+            'event_master_id' => [
+                'required',
+                'integer',
+                'exists:event_master,id',
+            ],
 
-                'event_master_type_id' => [
-                    'required',
-                    'integer',
-                    'exists:event_master_type,id',
-                ],
+            'event_master_type_id' => [
+                'required',
+                'integer',
+                'exists:event_master_type,id',
+            ],
 
-                'beneficiary_name' => [
-                    'required',
-                    'string',
-                    'max:255',
-                ],
+            'beneficiary_name' => [
+                'required',
+                'string',
+                'max:255',
+            ],
 
-                'beneficiary_phone_number' => [
-                    'required',
-                    'string',
-                    'max:20',
-                ],
+            'beneficiary_phone_number' => [
+                'required',
+                'string',
+                'max:20',
+            ],
 
-                'comment' => [
-                    'nullable',
-                    'string',
-                    'max:5000',
-                ],
+            // Monthly income is stored in the event_value database column.
+            'monthly_income' => [
+                'sometimes',
+                'required',
+                'numeric',
+                'min:0',
+            ],
 
-                'workflow_status' => [
-                        'sometimes',
-                        'nullable',
-                        'string',
-                        'max:50',
-                ],
+            'comment' => [
+                'nullable',
+                'string',
+                'max:5000',
+            ],
 
-                'document_1' => [
-                    'nullable',
-                    'file',
-                    'mimes:pdf,jpg,jpeg,png',
-                    'max:10240',
-                ],
+            'workflow_status' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'max:50',
+            ],
 
-                'document_2' => [
-                    'nullable',
-                    'file',
-                    'mimes:pdf,jpg,jpeg,png',
-                    'max:10240',
-                ],
+            'document_1' => [
+                'nullable',
+                'file',
+                'mimes:pdf,jpg,jpeg,png',
+                'max:10240',
+            ],
 
-                'document_3' => [
-                    'nullable',
-                    'file',
-                    'mimes:pdf,jpg,jpeg,png',
-                    'max:10240',
-                ],
-            ]);
+            'document_2' => [
+                'nullable',
+                'file',
+                'mimes:pdf,jpg,jpeg,png',
+                'max:10240',
+            ],
 
-            // Validate the selected Event Type and Category combination.
-            $eventMaster = EventMaster::query()
-                ->with(['eventMasterType', 'eventCategory'])
-                ->whereKey($validated['event_master_id'])
-                ->where(
-                    'event_master_type_id',
-                    $validated['event_master_type_id']
-                )
-                ->where('status', true)
-                ->first();
+            'document_3' => [
+                'nullable',
+                'file',
+                'mimes:pdf,jpg,jpeg,png',
+                'max:10240',
+            ],
+        ]);
 
-            if (
-                !$eventMaster ||
-                !$eventMaster->eventMasterType ||
-                !$eventMaster->eventCategory ||
-                !$eventMaster->eventMasterType->status ||
-                !$eventMaster->eventCategory->status
-            ) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'The selected Event Type and Category combination is invalid or inactive.',
-                ], 422);
-            }
+        // Validate the selected Event Type and Category combination.
+        $eventMaster = EventMaster::query()
+            ->with(['eventMasterType', 'eventCategory'])
+            ->whereKey($validated['event_master_id'])
+            ->where(
+                'event_master_type_id',
+                $validated['event_master_type_id']
+            )
+            ->where('status', true)
+            ->first();
 
+        if (
+            !$eventMaster ||
+            !$eventMaster->eventMasterType ||
+            !$eventMaster->eventCategory ||
+            !$eventMaster->eventMasterType->status ||
+            !$eventMaster->eventCategory->status
+        ) {
+            return response()->json([
+                'success' => false,
+                'message' => 'The selected Event Type and Category combination is invalid or inactive.',
+            ], 422);
+        }
 
-            /*
-            |--------------------------------------------------------------------------
-            | Resolve Requested Workflow Status
-            |--------------------------------------------------------------------------
-            | Use the status submitted by the Field Agent when provided.
-            | If the request omits the status, preserve the existing status.
-            */
-            $requestedWorkflowStatus = strtolower(trim(
-                (string) (
-                    $validated['workflow_status']
-                    ?? $activity->workflow_status
-                )
-            ));
+        /*
+        |--------------------------------------------------------------------------
+        | Resolve and Validate Workflow Transition
+        |--------------------------------------------------------------------------
+        | Supported Field Agent transitions:
+        | 1. Draft -> Submitted
+        | 2. Returned -> Submitted (resubmission)
+        | 3. Rejected -> Submitted (resubmission)
+        | 4. Existing status -> Same status (ordinary edit)
+        */
+        $requestedWorkflowStatus = strtolower(trim(
+            (string) (
+                $validated['workflow_status']
+                ?? $currentWorkflowStatus
+            )
+        ));
 
-            $allowedWorkflowStatuses = [
-                'draft',
-                'submitted',
-                'resubmitted',
-                'returned',
-                'rejected',
-                'under_review',
-            ];
+        $isSameStatus = (
+            $requestedWorkflowStatus === $currentWorkflowStatus
+        );
 
-            if (!in_array($requestedWorkflowStatus, $allowedWorkflowStatuses, true)) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Invalid workflow status.',
-                    'workflow_status' => $validated['workflow_status'] ?? null,
-                ], 422);
-            }
+        $isDraftSubmission = (
+            $currentWorkflowStatus === 'draft'
+            && $requestedWorkflowStatus === 'submitted'
+        );
 
-            // Prepare the data for the centralized transaction service.
-            $updateData = [
-                'learner_id' => $validated['learner_id'],
-                'event_master_id' => (string) $eventMaster->id,
-                'event_master_type_id' => (string) $eventMaster->event_master_type_id,
-                'event_type_name' => $eventMaster->eventMasterType->name,
-                'event_category_name' => $eventMaster->eventCategory->name,
-                'beneficiary_name' => $validated['beneficiary_name'],
-                'workflow_status' => $requestedWorkflowStatus,
-                'beneficiary_phone_number' => $validated['beneficiary_phone_number'],
-            ];
-
-            // Preserve the existing comment and make it available to the audit log.
-            if ($request->exists('comment')) {
-                $updateData['last_comment'] = $validated['comment'] ?? null;
-                $updateData['comment'] = $validated['comment'] ?? null;
-            }
-
-            // Store documents on the public disk.
-            // Existing document paths remain unchanged if no replacement is uploaded.
-            foreach ([1, 2, 3] as $number) {
-                $field = 'document_' . $number;
-
-                if ($request->hasFile($field)) {
-                    $path = $request->file($field)->store(
-                        'uploads/eventtransaction',
-                        'public'
-                    );
-
-                    if (!$path) {
-                        return response()->json([
-                            'success' => false,
-                            'message' => "Document {$number} upload failed.",
-                        ], 500);
-                    }
-
-                    $updateData['uploaded_doc_' . $number] = $path;
-                }
-            }
-
-            $isResubmission = in_array(
-                strtolower(trim((string) $activity->workflow_status)),
+        $isResubmission = (
+            in_array(
+                $currentWorkflowStatus,
                 ['returned', 'rejected'],
                 true
-            );
+            )
+            && $requestedWorkflowStatus === 'submitted'
+        );
 
-            /*
-            |--------------------------------------------------------------------------
-            | Centralized Update and Audit Logging
-            |--------------------------------------------------------------------------
-            | The service remains responsible for persisting the update and
-            | recording its audit information.
-            */
-            $updateData['_is_resubmission'] = $isResubmission;
-            $activity = $this->service->update(
-                $activity,
-                $updateData,
-                $agent,
-                'fieldAgent'
-            );
-
+        if (
+            !$isSameStatus &&
+            !$isDraftSubmission &&
+            !$isResubmission
+        ) {
             return response()->json([
-                'success' => true,
-                'message' => 'Event activity updated successfully.',
-                'data' => $activity->fresh(),
-            ]);
+                'success' => false,
+                'message' => 'The requested workflow status transition is not allowed.',
+                'current_workflow_status' => $activity->workflow_status,
+                'requested_workflow_status' => $requestedWorkflowStatus,
+            ], 422);
         }
+
+        // Prepare the ordinary fields for the centralized transaction service.
+        $updateData = [
+            'learner_id' => $validated['learner_id'],
+            'event_master_id' => (string) $eventMaster->id,
+            'event_master_type_id' => (string) $eventMaster->event_master_type_id,
+            'event_type_name' => $eventMaster->eventMasterType->name,
+            'event_category_name' => $eventMaster->eventCategory->name,
+            'beneficiary_name' => $validated['beneficiary_name'],
+            'beneficiary_phone_number' => $validated['beneficiary_phone_number'],
+        ];
+
+        /*
+        |--------------------------------------------------------------------------
+        | Map Monthly Income to Database Column
+        |--------------------------------------------------------------------------
+        | The frontend sends monthly_income, while event_transactions stores
+        | this value in event_value.
+        */
+        if (array_key_exists('monthly_income', $validated)) {
+            $updateData['event_value'] = $validated['monthly_income'];
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Pass Workflow Status to the Service
+        |--------------------------------------------------------------------------
+        | Draft submission uses an explicit workflow_status.
+        | Resubmission uses _is_resubmission without workflow_status because
+        | EventTransactionService handles that transition centrally.
+        */
+        if ($isDraftSubmission) {
+            $updateData['workflow_status'] = 'submitted';
+        }
+
+        if ($isResubmission) {
+            $updateData['_is_resubmission'] = true;
+        }
+
+        // Preserve the existing comment and make it available to audit logging.
+        if ($request->exists('comment')) {
+            $updateData['last_comment'] = $validated['comment'] ?? null;
+            $updateData['comment'] = $validated['comment'] ?? null;
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Handle Uploaded Documents
+        |--------------------------------------------------------------------------
+        | Existing document paths remain unchanged when no replacement is uploaded.
+        */
+        foreach ([1, 2, 3] as $number) {
+            $field = 'document_' . $number;
+
+            if ($request->hasFile($field)) {
+                $path = $request->file($field)->store(
+                    'uploads/eventtransaction',
+                    'public'
+                );
+
+                if (!$path) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => "Document {$number} upload failed.",
+                    ], 500);
+                }
+
+                $updateData['uploaded_doc_' . $number] = $path;
+            }
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Centralized Update and Audit Logging
+        |--------------------------------------------------------------------------
+        | EventTransactionService handles database persistence, workflow
+        | transitions, and audit logs.
+        */
+        $activity = $this->service->update(
+            $activity,
+            $updateData,
+            $agent,
+            'fieldAgent'
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Event activity updated successfully.',
+            'data' => $activity->fresh(),
+        ]);
+    }
+
 
 
 

@@ -1184,23 +1184,139 @@ i.fas.fa-download {
     border-color: #c7d2fe;
 }
 
+
+/* =========================================================
+   STATUS BADGES - REVIEW & WORKFLOW
+   ========================================================= */
+
+.event-transaction-show-content .admin-partner-status {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    min-height: 34px !important;
+    padding: 7px 14px !important;
+    border-radius: 999px !important;
+    border: 1px solid transparent !important;
+    font-size: 11px !important;
+    font-weight: 800 !important;
+    letter-spacing: .02em !important;
+    white-space: nowrap !important;
+}
+
+/* Accepted - Light Green / Dark Green */
+.event-transaction-show-content .admin-partner-status--accepted {
+    background: #dcfce7 !important;
+    color: #166534 !important;
+    border-color: #bbf7d0 !important;
+}
+
+/* Rejected - Light Red / Dark Red */
+.event-transaction-show-content .admin-partner-status--rejected {
+    background: #fee2e2 !important;
+    color: #991b1b !important;
+    border-color: #fecaca !important;
+}
+
+/* Return - Light Yellow / Dark Red */
+.event-transaction-show-content .admin-partner-status--return {
+    background: #fef3c7 !important;
+    color: #991b1b !important;
+    border-color: #fde68a !important;
+}
+
+/* Open / Under Review - Light Blue / Dark Blue */
+.event-transaction-show-content .admin-partner-status--open {
+    background: #dbeafe !important;
+    color: #1e40af !important;
+    border-color: #bfdbfe !important;
+}
+
+/* Default / Pending */
+.event-transaction-show-content .admin-partner-status--pending {
+    background: #f1f5f9 !important;
+    color: #475569 !important;
+    border-color: #e2e8f0 !important;
+}
+/* =========================================================
+   FORCE STATUS BADGE BACKGROUND COLORS
+   ========================================================= */
+
+.event-transaction-show-content .admin-partner-status--accepted {
+    background-color: #dcfce7 !important;
+    color: #166534 !important;
+    border: 1px solid #bbf7d0 !important;
+}
+
+.event-transaction-show-content .admin-partner-status--rejected {
+    background-color: #fee2e2 !important;
+    color: #991b1b !important;
+    border: 1px solid #fecaca !important;
+}
+
+.event-transaction-show-content .admin-partner-status--return {
+    background-color: #fef3c7 !important;
+    color: #991b1b !important;
+    border: 1px solid #fde68a !important;
+}
+
+.event-transaction-show-content .admin-partner-status--open {
+    background-color: #dbeafe !important;
+    color: #1e40af !important;
+    border: 1px solid #bfdbfe !important;
+}
+
+.event-transaction-show-content .admin-partner-status--pending {
+    background-color: #f1f5f9 !important;
+    color: #475569 !important;
+    border: 1px solid #e2e8f0 !important;
+}
+
+.event-transaction-show-content .admin-partner-status {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: 7px 14px !important;
+    min-height: 32px !important;
+    border-radius: 50px !important;
+    font-size: 11px !important;
+    font-weight: 800 !important;
+    opacity: 1 !important;
+}
+
+
 </style>
 
 
 
 @php
-    $workflowStatus = $eventTransaction->workflow_status;
+    $workflowStatus = strtolower(trim($eventTransaction->workflow_status ?? ''));
+    $reviewStatus = strtolower(trim($eventTransaction->review_status ?? ''));
 
-    $statusClass = match ($workflowStatus) {
-        'approved' => 'active',
-        'rejected' => 'inactive',
+    // Map review status to badge CSS class.
+    $reviewStatusClass = match ($reviewStatus) {
+        'accepted', 'approved' => 'accepted',
+        'rejected' => 'rejected',
+        'return', 'returned' => 'return',
+        'open', 'under_review' => 'open',
         default => 'pending',
     };
 
+    // Map workflow status to badge CSS class.
+    $workflowStatusClass = match ($workflowStatus) {
+        'approved', 'accepted' => 'accepted',
+        'rejected' => 'rejected',
+        'returned', 'return' => 'return',
+        'under_review', 'submitted', 'resubmitted' => 'open',
+        default => 'pending',
+    };
+
+    // Format workflow status label.
     $statusLabel = match ($workflowStatus) {
         'under_review' => 'Under Review',
         'resubmitted' => 'Resubmitted',
-        default => ucfirst($workflowStatus ?: 'Unknown'),
+        default => $workflowStatus
+            ? ucwords(str_replace('_', ' ', $workflowStatus))
+            : 'Unknown',
     };
 @endphp
 
@@ -1248,17 +1364,6 @@ i.fas.fa-download {
             </div>
 
 
-            <div class="admin-partner-actions">
-
-                @can('update', $eventTransaction)
-
-                    <a href="{{ route('admin.event-transactions.edit', $eventTransaction) }}">
-                        Edit
-                    </a>
-
-                @endcan
-
-            </div>
 
         </div>
 
@@ -1302,12 +1407,11 @@ i.fas.fa-download {
                     </h2>
 
                 </div>
-
-                <span class="admin-partner-status admin-partner-status--{{ $eventTransaction->review_status === 'approved' ? 'active' : ($eventTransaction->review_status === 'rejected' ? 'inactive' : 'pending') }}">
-                    {{ $eventTransaction->review_status
-                        ? ucfirst(str_replace('_', ' ', $eventTransaction->review_status))
-                        : '—' }}
-                </span>
+                    <span class="admin-partner-status admin-partner-status--{{ $reviewStatusClass }}">
+                        {{ $eventTransaction->review_status
+                            ? ucwords(str_replace('_', ' ', $eventTransaction->review_status))
+                            : '—' }}
+                    </span>
             </div>
 
         </section>
@@ -1349,20 +1453,18 @@ i.fas.fa-download {
 
                 <div>
                     <small>Workflow Status</small>
-                    <span class="admin-partner-status admin-partner-status--{{ $eventTransaction->workflow_status === 'approved' ? 'active' : ($eventTransaction->workflow_status === 'rejected' ? 'inactive' : 'pending') }}">
-                        {{ $eventTransaction->workflow_status
-                            ? ucfirst(str_replace('_', ' ', $eventTransaction->workflow_status))
-                            : '—' }}
-                    </span>
+                     <span class="admin-partner-status admin-partner-status--{{ $workflowStatusClass }}">
+                            {{ $statusLabel }}
+                        </span>
                 </div>
 
 
 
                 <div>
                     <small>Review Status</small>
-                    <span class="admin-partner-status admin-partner-status--{{ $eventTransaction->review_status === 'approved' ? 'active' : ($eventTransaction->review_status === 'rejected' ? 'inactive' : 'pending') }}">
+                     <span class="admin-partner-status admin-partner-status--{{ $reviewStatusClass }}">
                         {{ $eventTransaction->review_status
-                            ? ucfirst(str_replace('_', ' ', $eventTransaction->review_status))
+                            ? ucwords(str_replace('_', ' ', $eventTransaction->review_status))
                             : '—' }}
                     </span>
                 </div>
