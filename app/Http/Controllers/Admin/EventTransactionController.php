@@ -268,6 +268,10 @@ class EventTransactionController extends Controller
                 'pending_review' => (clone $summaryQuery)
                     ->whereIn('review_status', ['open', 'pending', 'returned'])
                     ->count(),
+                'under_review' => (clone $summaryQuery)
+                        ->where('workflow_status', 'submitted')
+                        ->where('review_status', 'under_review')
+                        ->count(),
 
                 'rejected' => (clone $summaryQuery)
                     ->where('review_status', 'rejected')

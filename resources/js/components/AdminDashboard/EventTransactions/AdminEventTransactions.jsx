@@ -132,6 +132,7 @@ export default function AdminEventTransactions({
         total: 0,
         approved: 0,
         pending_review: 0,
+        under_review: 0,
         rejected: 0,
     });
 
@@ -243,6 +244,7 @@ export default function AdminEventTransactions({
                 total: Number(result.summary?.total ?? result.meta?.total ?? 0),
                 approved: Number(result.summary?.approved ?? 0),
                 pending_review: Number(result.summary?.pending_review ?? 0),
+                under_review: Number(result.summary?.under_review ?? 0),
                 rejected: Number(result.summary?.rejected ?? 0),
             });
         } catch (requestError) {
@@ -444,14 +446,30 @@ export default function AdminEventTransactions({
                         <Clock3 size={21} />
                     </div>
                     <div className="aet-summary-content">
-                        <span className="aet-summary-label">
-                            Pending Review
-                        </span>
+                        <span className="aet-summary-label">Return</span>
                         <strong className="aet-summary-value">
                             {summary.pending_review.toLocaleString("en-IN")}
                         </strong>
                         <span className="aet-summary-description">
-                            Awaiting review decision
+                            Transaction with return decision
+                        </span>
+                    </div>
+                </div>
+
+                <div className="aet-summary-card aet-summary-card--under-review">
+                    <div className="aet-summary-icon">
+                        <Clock3 size={21} />
+                    </div>
+
+                    <div className="aet-summary-content">
+                        <span className="aet-summary-label">Under Review</span>
+
+                        <strong className="aet-summary-value">
+                            {summary.under_review.toLocaleString("en-IN")}
+                        </strong>
+
+                        <span className="aet-summary-description">
+                            Transactions under review
                         </span>
                     </div>
                 </div>
