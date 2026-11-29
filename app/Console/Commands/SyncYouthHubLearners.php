@@ -22,446 +22,490 @@ class SyncYouthHubLearners extends Command
 
     protected $description = 'Safely synchronize learners from the YouthHub API';
 
-    /** Execute a full or incremental YouthHub learner synchronization. */
-    public function handle(): int
-    {
-        $startedAt = now();
-        $fullSync = (bool) $this->option('full');
-        $page = 1;
-        $perPage = 1000;
 
-        $stats = [
-            'total_fetched' => 0,
-            'total_inserted' => 0,
-            'total_updated' => 0,
-            'total_unchanged' => 0,
-            'total_duplicates' => 0,
-            'total_failed' => 0,
-            'total_processed' => 0,
-            'total_pages' => 0,
-        ];
+/** Execute a full or incremental YouthHub learner synchronization. */
+public function handle(): int
+{
+    $fullSync = (bool) $this->option('full');
+    $page = 1;
+    $perPage = 1000;
 
-        // Reuse the synchronization log created by the dashboard or create one for manual Artisan execution.
-        $runId = $this->option('run-id');
+    $stats = [
+        'total_fetched' => 0,
+        'total_inserted' => 0,
+        'total_updated' => 0,
+        'total_unchanged' => 0,
+        'total_duplicates' => 0,
+        'total_failed' => 0,
+        'total_processed' => 0,
+        'total_success' => 0,
+        'total_pages' => 0,
+    ];
 
-        if ($runId) {
-            $syncRun = LearnerSyncLog::where('run_id', $runId)->firstOrFail();
+    // Reuse the existing run or create a new run for manual Artisan execution.
+    $runId = $this->option('run-id');
 
-            if ($syncRun->status !== 'running') {
-                $this->error('This synchronization run is not in running status.');
+    if ($runId) {
+        $syncRun = LearnerSyncLog::where('run_id', $runId)->firstOrFail();
 
-                return Command::FAILURE;
-            }
-        } else {
-            $syncRun = LearnerSyncLog::create([
-                'run_id' => (string) Str::uuid(),
-                'sync_type' => $fullSync ? 'full' : 'incremental',
-                'status' => 'running',
-                'started_at' => $startedAt,
-            ]);
+        if ($syncRun->status !== 'running') {
+            $this->error('This synchronization run is not in running status.');
+
+            return Command::FAILURE;
+        }
+    } else {
+        $syncRun = LearnerSyncLog::create([
+            'run_id' => (string) Str::uuid(),
+            'sync_type' => $fullSync ? 'full' : 'incremental',
+            'status' => 'running',
+            'started_at' => now(),
+        ]);
+    }
+
+    // Always calculate duration from the original run start time.
+    $startedAt = Carbon::parse($syncRun->started_at);
+
+    try {
+        $this->info('Starting YouthHub Learner Sync...');
+        $this->info('Sync Type: ' . ($fullSync ? 'FULL' : 'INCREMENTAL'));
+        $this->info('Run ID: ' . $syncRun->run_id);
+
+        $baseUrl = rtrim((string) config('services.youthhub.base_url'), '/');
+        $username = config('services.youthhub.username');
+        $password = config('services.youthhub.password');
+
+        if (!$baseUrl || !$username || !$password) {
+            throw new \RuntimeException(
+                'YouthHub API configuration is missing. Check config/services.php and .env.'
+            );
         }
 
-        try {
-            $this->info('Starting YouthHub Learner Sync...');
-            $this->info('Sync Type: ' . ($fullSync ? 'FULL' : 'INCREMENTAL'));
+        // Authenticate with the YouthHub API.
+        $this->refreshHeartbeat($syncRun);
 
-            $baseUrl = rtrim((string) config('services.youthhub.base_url'), '/');
-            $username = config('services.youthhub.username');
-            $password = config('services.youthhub.password');
+        $loginResponse = Http::acceptJson()
+            ->timeout(30)
+            ->connectTimeout(15)
+            ->retry(3, 2000)
+            ->post($baseUrl . '/login', [
+                'username' => $username,
+                'password' => $password,
+            ]);
 
-            if (!$baseUrl || !$username || !$password) {
-                throw new \RuntimeException(
-                    'YouthHub API configuration is missing. Check config/services.php and .env.'
-                );
+        if (!$loginResponse->successful()) {
+            throw new \RuntimeException(
+                'YouthHub login failed with HTTP status ' . $loginResponse->status()
+            );
+        }
+
+        $token = $loginResponse->json('accessToken');
+
+        if (!$token) {
+            throw new \RuntimeException('YouthHub accessToken was not returned.');
+        }
+
+        $token = preg_replace('/^Bearer\s+/i', '', trim($token));
+
+        // Calculate an overlapping incremental cursor to avoid missing same-second records.
+        $ma = null;
+
+        if (!$fullSync) {
+            $lastCreatedAt = Learner::max('source_created_at');
+
+            if ($lastCreatedAt) {
+                $ma = Carbon::parse($lastCreatedAt)
+                    ->subSecond()
+                    ->getTimestamp();
+            }
+        }
+
+        $this->info('Incremental cursor: ' . ($ma ?? 'Not applied'));
+
+        do {
+            // Confirm the run is still active before starting another page.
+            $this->refreshHeartbeat($syncRun);
+
+            $this->info("Fetching page {$page}...");
+
+            $params = [
+                'pn' => $page,
+                'ps' => $perPage,
+            ];
+
+            if ($ma !== null) {
+                $params['ma'] = $ma;
             }
 
-            // Authenticate with the YouthHub API and retrieve an access token.
-            $loginResponse = Http::acceptJson()
-                ->timeout(30)
-                ->connectTimeout(15)
+            // Fetch one page of learner profiles from the API.
+            $response = Http::withToken($token)
+                ->acceptJson()
+                ->timeout(120)
                 ->retry(3, 2000)
-                ->post($baseUrl . '/login', [
-                    'username' => $username,
-                    'password' => $password,
-                ]);
+                ->get($baseUrl . '/gpud', $params);
 
-            if (!$loginResponse->successful()) {
-                throw new \RuntimeException(
-                    'YouthHub login failed with HTTP status ' . $loginResponse->status()
-                );
-            }
-
-            $token = $loginResponse->json('accessToken');
-
-            if (!$token) {
-                throw new \RuntimeException('YouthHub accessToken was not returned.');
-            }
-
-            $token = preg_replace('/^Bearer\s+/i', '', trim($token));
-
-            // Calculate an overlapping incremental cursor to avoid missing same-second records.
-            $ma = null;
-
-            if (!$fullSync) {
-                $lastCreatedAt = Learner::max('source_created_at');
-
-                if ($lastCreatedAt) {
-                    $ma = Carbon::parse($lastCreatedAt)
-                        ->subSecond()
-                        ->getTimestamp();
-                }
-            }
-
-            $this->info('Incremental cursor: ' . ($ma ?? 'Not applied'));
-
-            do {
-                $this->info("Fetching page {$page}...");
-
-                $params = [
-                    'pn' => $page,
-                    'ps' => $perPage,
-                ];
-
-                if ($ma !== null) {
-                    $params['ma'] = $ma;
-                }
-
-                // Fetch one page of learner profiles from the API.
-                $response = Http::withToken($token)
-                    ->acceptJson()
-                    ->timeout(120)
-                    ->retry(3, 2000)
-                    ->get($baseUrl . '/gpud', $params);
-
-                if (!$response->successful()) {
-                    LearnerSyncPageLog::create([
-                        'learner_sync_log_id' => $syncRun->id,
-                        'page_number' => $page,
-                        'status' => 'failed',
-                        'error_message' => 'API HTTP status ' . $response->status(),
-                        'fetched_at' => now(),
-                    ]);
-
-                    throw new \RuntimeException(
-                        "YouthHub API request failed on page {$page}. HTTP status: " .
-                        $response->status()
-                    );
-                }
-
-                $responseData = $response->json();
-                $profiles = $responseData['data'] ?? [];
-
-                if (!is_array($profiles)) {
-                    throw new \RuntimeException("Invalid API data format on page {$page}.");
-                }
-
-                $recordsFetched = count($profiles);
-                $totalRecords = (int) ($responseData['totalRecordCount'] ?? 0);
-                $recordsRemaining = max(
-                    $totalRecords - ($page * $perPage),
-                    0
-                );
-
-                $stats['total_fetched'] += $recordsFetched;
-                $stats['total_pages']++;
-
-                $pageLog = LearnerSyncPageLog::create([
+            if (!$response->successful()) {
+                LearnerSyncPageLog::create([
                     'learner_sync_log_id' => $syncRun->id,
                     'page_number' => $page,
-                    'records_fetched' => $recordsFetched,
-                    'total_records' => $totalRecords,
-                    'records_remaining' => $recordsRemaining,
-                    'status' => 'success',
+                    'status' => 'failed',
+                    'error_message' => 'API HTTP status ' . $response->status(),
                     'fetched_at' => now(),
                 ]);
 
-                $this->info(
-                    "Fetched: {$recordsFetched} | Total: {$totalRecords} | Remaining: {$recordsRemaining}"
+                throw new \RuntimeException(
+                    "YouthHub API request failed on page {$page}. HTTP status: " .
+                    $response->status()
                 );
+            }
 
-                // Collect valid mobile numbers so existing learners can be loaded in one query per page.
-                $preparedProfiles = [];
-                $mobileNumbers = [];
+            // Refresh heartbeat immediately after the API response.
+            $this->refreshHeartbeat($syncRun);
 
-                foreach ($profiles as $user) {
-                    $profile = $user['profileInfo'] ?? null;
+            $responseData = $response->json();
+            $profiles = $responseData['data'] ?? [];
 
-                    if (!is_array($profile) || empty($profile)) {
-                        $stats['total_failed']++;
-                        $stats['total_processed']++;
+            if (!is_array($profiles)) {
+                throw new \RuntimeException("Invalid API data format on page {$page}.");
+            }
 
-                        $this->logRecordIssue(
-                            $syncRun->id,
-                            $page,
-                            'failed',
-                            null,
-                            null,
-                            [],
-                            'Missing or invalid profileInfo.',
-                        );
+            $recordsFetched = count($profiles);
+            $totalRecords = (int) ($responseData['totalRecordCount'] ?? 0);
+            $recordsRemaining = max($totalRecords - ($page * $perPage), 0);
 
-                        continue;
-                    }
+            $stats['total_fetched'] += $recordsFetched;
+            $stats['total_pages']++;
 
-                    $phone = $profile['user_phone_number'] ?? null;
-                    $mobile = $this->normalizeMobile($phone);
+            LearnerSyncPageLog::create([
+                'learner_sync_log_id' => $syncRun->id,
+                'page_number' => $page,
+                'records_fetched' => $recordsFetched,
+                'total_records' => $totalRecords,
+                'records_remaining' => $recordsRemaining,
+                'status' => 'success',
+                'fetched_at' => now(),
+            ]);
 
-                    if (!$mobile) {
-                        $stats['total_failed']++;
-                        $stats['total_processed']++;
+            $this->info(
+                "Fetched: {$recordsFetched} | Total: {$totalRecords} | Remaining: {$recordsRemaining}"
+            );
 
-                        $this->logRecordIssue(
-                            $syncRun->id,
-                            $page,
-                            'failed',
-                            $phone,
-                            null,
-                            $profile,
-                            'Missing or invalid 10-digit mobile number.',
-                        );
+            // Collect valid mobile numbers so existing learners can be loaded in one query per page.
+            $preparedProfiles = [];
+            $mobileNumbers = [];
 
-                        continue;
-                    }
-
-                    $preparedProfiles[] = [
-                        'profile' => $profile,
-                        'mobile' => $mobile,
-                    ];
-
-                    $mobileNumbers[] = $mobile;
+            foreach ($profiles as $profileIndex => $user) {
+                // Refresh heartbeat periodically while validating source profiles.
+                if ($profileIndex > 0 && $profileIndex % 50 === 0) {
+                    $this->refreshHeartbeat($syncRun);
                 }
 
-                $mobileNumbers = array_values(array_unique($mobileNumbers));
+                $profile = $user['profileInfo'] ?? null;
 
-                // Load existing learner records for the current page without changing local relationships.
-                $existingRecords = [];
-
-                if (!empty($mobileNumbers)) {
-                    $existingRecords = DB::table('learners')
-                        ->where(function ($query) use ($mobileNumbers) {
-                            $query->whereIn('normalized_mobile', $mobileNumbers)
-                                ->orWhereIn('phone_number', $mobileNumbers);
-                        })
-                        ->get()
-                        ->groupBy(fn ($record) => $this->normalizeMobile(
-                            $record->normalized_mobile ?: $record->phone_number
-                        ))
-                        ->filter(fn ($records, $mobile) => $mobile !== null)
-                        ->map(fn ($records) => $records->all())
-                        ->all();
-                }
-
-                foreach ($preparedProfiles as $item) {
-                    $profile = $item['profile'];
-                    $mobile = $item['mobile'];
-
+                if (!is_array($profile) || empty($profile)) {
+                    $stats['total_failed']++;
                     $stats['total_processed']++;
 
-                    try {
-                        $payload = $this->mapProfile($profile, $mobile);
+                    $this->logRecordIssue(
+                        $syncRun->id,
+                        $page,
+                        'failed',
+                        null,
+                        null,
+                        [],
+                        'Missing or invalid profileInfo.'
+                    );
 
-                        $candidates = $existingRecords[$mobile] ?? [];
+                    continue;
+                }
 
-                        $exactMatches = [];
+                $phone = $profile['user_phone_number'] ?? null;
+                $mobile = $this->normalizeMobile($phone);
 
-                        foreach ($candidates as $candidate) {
-                            if (
-                                $this->makeIdentity($candidate) ===
-                                $this->makeIdentity($payload)
-                            ) {
-                                $exactMatches[] = $candidate;
-                            }
+                if (!$mobile) {
+                    $stats['total_failed']++;
+                    $stats['total_processed']++;
+
+                    $this->logRecordIssue(
+                        $syncRun->id,
+                        $page,
+                        'failed',
+                        $phone,
+                        null,
+                        $profile,
+                        'Missing or invalid 10-digit mobile number.'
+                    );
+
+                    continue;
+                }
+
+                $preparedProfiles[] = [
+                    'profile' => $profile,
+                    'mobile' => $mobile,
+                ];
+
+                $mobileNumbers[] = $mobile;
+            }
+
+            $mobileNumbers = array_values(array_unique($mobileNumbers));
+
+            // Load existing learner records for the current page.
+            $existingRecords = [];
+
+            if (!empty($mobileNumbers)) {
+                $existingRecords = DB::table('learners')
+                    ->where(function ($query) use ($mobileNumbers) {
+                        $query->whereIn('normalized_mobile', $mobileNumbers)
+                            ->orWhereIn('phone_number', $mobileNumbers);
+                    })
+                    ->get()
+                    ->groupBy(fn ($record) => $this->normalizeMobile(
+                        $record->normalized_mobile ?: $record->phone_number
+                    ))
+                    ->filter(fn ($records, $mobile) => $mobile !== null)
+                    ->map(fn ($records) => $records->all())
+                    ->all();
+            }
+
+            foreach ($preparedProfiles as $recordIndex => $item) {
+                // Refresh heartbeat every 50 learner records during database processing.
+                if ($recordIndex > 0 && $recordIndex % 50 === 0) {
+                    $this->refreshHeartbeat($syncRun);
+                }
+
+                $profile = $item['profile'];
+                $mobile = $item['mobile'];
+
+                $stats['total_processed']++;
+
+                try {
+                    $payload = $this->mapProfile($profile, $mobile);
+                    $candidates = $existingRecords[$mobile] ?? [];
+                    $exactMatches = [];
+
+                    foreach ($candidates as $candidate) {
+                        if (
+                            $this->makeIdentity($candidate) ===
+                            $this->makeIdentity($payload)
+                        ) {
+                            $exactMatches[] = $candidate;
                         }
+                    }
 
-                        // Skip records when the composite identity matches multiple existing learners.
-                        if (count($exactMatches) > 1) {
-                            $stats['total_duplicates']++;
-
-                            $this->logRecordIssue(
-                                $syncRun->id,
-                                $page,
-                                'duplicate',
-                                $profile['user_phone_number'] ?? null,
-                                $mobile,
-                                $profile,
-                                'Multiple existing learners match the same composite identity.',
-                                array_map(fn ($record) => $record->id, $exactMatches),
-                            );
-
-                            continue;
-                        }
-
-                        // Skip same-mobile records when their identity cannot be safely matched.
-                        if (count($exactMatches) === 0 && count($candidates) > 0) {
-                            $stats['total_duplicates']++;
-
-                            $this->logRecordIssue(
-                                $syncRun->id,
-                                $page,
-                                'ambiguous',
-                                $profile['user_phone_number'] ?? null,
-                                $mobile,
-                                $profile,
-                                'Mobile number exists, but composite identity does not match.',
-                                array_map(fn ($record) => $record->id, $candidates),
-                            );
-
-                            continue;
-                        }
-
-                        if (count($exactMatches) === 1) {
-                            $existing = $exactMatches[0];
-
-                           // Preserve existing database values whenever the API does not provide a value.
-                            $updatePayload = array_filter(
-                                $payload,
-                                fn ($value) => $value !== null
-                            );
-
-                            if ($this->isUnchanged($existing, $updatePayload)) {
-                                $stats['total_unchanged']++;
-                                continue;
-                            }
-
-                            // Update only non-null API values and preserve local learner relationships.
-                            DB::table('learners')
-                                ->where('id', $existing->id)
-                                ->update(array_merge($updatePayload, [
-                                    'updated_at' => now(),
-                                ]));
-
-                           // Keep the in-memory learner record consistent with the values actually saved in the database.
-                            foreach ($updatePayload as $key => $value) {
-                                $existing->{$key} = $value;
-                            }
-
-                            $stats['total_updated']++;
-                            continue;
-                        }
-
-                        // Insert a new learner only when no existing record has this mobile number.
-                        $learnerId = DB::table('learners')->insertGetId(
-                            array_merge($payload, [
-                                'created_at' => now(),
-                                'updated_at' => now(),
-                            ])
-                        );
-
-                        $newRecord = (object) array_merge(
-                            ['id' => $learnerId],
-                            $payload
-                        );
-
-                        $existingRecords[$mobile][] = $newRecord;
-                        $stats['total_inserted']++;
-
-                    } catch (Throwable $recordException) {
-                        $stats['total_failed']++;
+                    // Skip records when multiple existing learners match the same identity.
+                    if (count($exactMatches) > 1) {
+                        $stats['total_duplicates']++;
 
                         $this->logRecordIssue(
                             $syncRun->id,
                             $page,
-                            'failed',
+                            'duplicate',
                             $profile['user_phone_number'] ?? null,
                             $mobile,
                             $profile,
-                            $recordException->getMessage(),
+                            'Multiple existing learners match the same composite identity.',
+                            array_map(fn ($record) => $record->id, $exactMatches)
                         );
 
-                        Log::error('YouthHub learner record sync failed', [
-                            'run_id' => $syncRun->run_id,
-                            'page' => $page,
-                            'mobile' => $mobile,
-                            'error' => $recordException->getMessage(),
-                        ]);
+                        continue;
                     }
+
+                    // Skip same-mobile records when identity cannot be safely matched.
+                    if (count($exactMatches) === 0 && count($candidates) > 0) {
+                        $stats['total_duplicates']++;
+
+                        $this->logRecordIssue(
+                            $syncRun->id,
+                            $page,
+                            'ambiguous',
+                            $profile['user_phone_number'] ?? null,
+                            $mobile,
+                            $profile,
+                            'Mobile number exists, but composite identity does not match.',
+                            array_map(fn ($record) => $record->id, $candidates)
+                        );
+
+                        continue;
+                    }
+
+                    if (count($exactMatches) === 1) {
+                        $existing = $exactMatches[0];
+
+                        // Preserve existing values when the API does not provide a value.
+                        $updatePayload = array_filter(
+                            $payload,
+                            fn ($value) => $value !== null
+                        );
+
+                        if ($this->isUnchanged($existing, $updatePayload)) {
+                            $stats['total_unchanged']++;
+                            continue;
+                        }
+
+                        // Update only API-provided values and preserve local relationships.
+                        DB::table('learners')
+                            ->where('id', $existing->id)
+                            ->update(array_merge($updatePayload, [
+                                'updated_at' => now(),
+                            ]));
+
+                        // Keep the in-memory record consistent with the database.
+                        foreach ($updatePayload as $key => $value) {
+                            $existing->{$key} = $value;
+                        }
+
+                        $stats['total_updated']++;
+                        continue;
+                    }
+
+                    // Insert only when no existing record has this mobile number.
+                    $learnerId = DB::table('learners')->insertGetId(
+                        array_merge($payload, [
+                            'created_at' => now(),
+                            'updated_at' => now(),
+                        ])
+                    );
+
+                    $newRecord = (object) array_merge(
+                        ['id' => $learnerId],
+                        $payload
+                    );
+
+                    $existingRecords[$mobile][] = $newRecord;
+                    $stats['total_inserted']++;
+
+                } catch (Throwable $recordException) {
+                    $stats['total_failed']++;
+
+                    $this->logRecordIssue(
+                        $syncRun->id,
+                        $page,
+                        'failed',
+                        $profile['user_phone_number'] ?? null,
+                        $mobile,
+                        $profile,
+                        $recordException->getMessage()
+                    );
+
+                    Log::error('YouthHub learner record sync failed', [
+                        'run_id' => $syncRun->run_id,
+                        'page' => $page,
+                        'mobile' => $mobile,
+                        'error' => $recordException->getMessage(),
+                    ]);
                 }
+            }
 
-                // Persist cumulative metrics after every page so the dashboard can display live progress.
-                $stats['total_success'] = (
-                    $stats['total_inserted'] +
-                    $stats['total_updated'] +
-                    $stats['total_unchanged']
-                );
-
-                $syncRun->update(array_merge($stats, [
-                    'status' => 'running',
-                ]));
-
-                $this->info(
-                    "Page {$page} completed | Inserted: {$stats['total_inserted']} | " .
-                    "Updated: {$stats['total_updated']} | " .
-                    "Unchanged: {$stats['total_unchanged']} | " .
-                    "Duplicates: {$stats['total_duplicates']} | " .
-                    "Failed: {$stats['total_failed']}"
-                );
-
-                $page++;
-
-                // Stop if the API returns an empty page or the reported dataset is exhausted.
-                if ($recordsFetched === 0 || $recordsRemaining === 0) {
-                    break;
-                }
-
-            } while (true);
-
-            $duration = max(0, now()->timestamp - $startedAt->timestamp);
-
-            $stats['total_success'] = (
+            // Calculate cumulative successful records.
+            $stats['total_success'] =
                 $stats['total_inserted'] +
                 $stats['total_updated'] +
-                $stats['total_unchanged']
+                $stats['total_unchanged'];
+
+            // Persist page metrics only while the run is still running.
+            $pageUpdated = LearnerSyncLog::query()
+                ->where('id', $syncRun->id)
+                ->where('status', 'running')
+                ->update(array_merge($stats, [
+                    'updated_at' => now(),
+                ]));
+
+            if (!$pageUpdated) {
+                throw new \RuntimeException(
+                    'This synchronization run was stopped or marked failed while processing.'
+                );
+            }
+
+            $this->info(
+                "Page {$page} completed | Inserted: {$stats['total_inserted']} | " .
+                "Updated: {$stats['total_updated']} | " .
+                "Unchanged: {$stats['total_unchanged']} | " .
+                "Duplicates: {$stats['total_duplicates']} | " .
+                "Failed: {$stats['total_failed']}"
             );
 
-            $syncRun->update(array_merge($stats, [
+            $page++;
+
+            // Stop if the API returns an empty page or the dataset is exhausted.
+            if ($recordsFetched === 0 || $recordsRemaining === 0) {
+                break;
+            }
+
+        } while (true);
+
+        // Calculate duration from the original run start time.
+        $duration = max(0, now()->timestamp - $startedAt->timestamp);
+
+        $stats['total_success'] =
+            $stats['total_inserted'] +
+            $stats['total_updated'] +
+            $stats['total_unchanged'];
+
+        // Complete only if the run is still active.
+        $completed = LearnerSyncLog::query()
+            ->where('id', $syncRun->id)
+            ->where('status', 'running')
+            ->update(array_merge($stats, [
                 'status' => 'completed',
                 'completed_at' => now(),
                 'duration_seconds' => $duration,
+                'updated_at' => now(),
             ]));
 
-            $this->newLine();
-            $this->info('========================================');
-            $this->info('YouthHub Learner Sync Completed');
-            $this->info('========================================');
-            $this->table(
-                ['Metric', 'Count'],
-                [
-                    ['Total Fetched', $stats['total_fetched']],
-                    ['Total Processed', $stats['total_processed']],
-                    ['Inserted', $stats['total_inserted']],
-                    ['Updated', $stats['total_updated']],
-                    ['Unchanged', $stats['total_unchanged']],
-                    ['Duplicates / Ambiguous', $stats['total_duplicates']],
-                    ['Failed', $stats['total_failed']],
-                    ['Total Pages', $stats['total_pages']],
-                    ['Duration (seconds)', $duration],
-                ]
+        if (!$completed) {
+            throw new \RuntimeException(
+                'This synchronization run was already stopped. It cannot be marked completed.'
             );
+        }
 
-            return Command::SUCCESS;
+        $this->newLine();
+        $this->info('========================================');
+        $this->info('YouthHub Learner Sync Completed');
+        $this->info('========================================');
 
-        } catch (Throwable $e) {
-            $duration = max(0, now()->timestamp - $startedAt->timestamp);
+        $this->table(
+            ['Metric', 'Count'],
+            [
+                ['Total Fetched', $stats['total_fetched']],
+                ['Total Processed', $stats['total_processed']],
+                ['Inserted', $stats['total_inserted']],
+                ['Updated', $stats['total_updated']],
+                ['Unchanged', $stats['total_unchanged']],
+                ['Duplicates / Ambiguous', $stats['total_duplicates']],
+                ['Failed', $stats['total_failed']],
+                ['Total Pages', $stats['total_pages']],
+                ['Duration (seconds)', $duration],
+            ]
+        );
 
-            $syncRun->update(array_merge($stats, [
+        return Command::SUCCESS;
+
+    } catch (Throwable $e) {
+        $duration = max(0, now()->timestamp - $startedAt->timestamp);
+
+        // Never overwrite a run that the watchdog has already marked as failed.
+        LearnerSyncLog::query()
+            ->where('id', $syncRun->id)
+            ->where('status', 'running')
+            ->update(array_merge($stats, [
                 'status' => 'failed',
                 'completed_at' => now(),
                 'duration_seconds' => $duration,
                 'error_message' => $e->getMessage(),
+                'updated_at' => now(),
             ]));
 
-            Log::error('YouthHub learner synchronization failed', [
-                'run_id' => $syncRun->run_id,
-                'message' => $e->getMessage(),
-                'file' => $e->getFile(),
-                'line' => $e->getLine(),
-            ]);
+        Log::error('YouthHub learner synchronization failed', [
+            'run_id' => $syncRun->run_id,
+            'message' => $e->getMessage(),
+            'file' => $e->getFile(),
+            'line' => $e->getLine(),
+        ]);
 
-            $this->error('YouthHub Sync Failed: ' . $e->getMessage());
+        $this->error('YouthHub Sync Failed: ' . $e->getMessage());
 
-            return Command::FAILURE;
-        }
+        return Command::FAILURE;
     }
+}
 
     /** Convert a phone number into the ten-digit mobile identity used by the database. */
     private function normalizeMobile($phone): ?string
@@ -715,4 +759,31 @@ class SyncYouthHubLearners extends Command
             'reason' => $reason,
         ]);
     }
+
+
+
+
+        /**
+         * Refresh the sync heartbeat only while the synchronization run remains active.
+         */
+        private function refreshHeartbeat(LearnerSyncLog $syncRun): void
+        {
+            $updated = LearnerSyncLog::query()
+                ->where('id', $syncRun->id)
+                ->where('status', 'running')
+                ->update([
+                    'updated_at' => now(),
+                ]);
+
+            if (!$updated) {
+                throw new \RuntimeException(
+                    'Learner synchronization has been stopped or marked failed.'
+                );
+            }
+        }
+
+
+
+
+
 }
