@@ -11,3 +11,9 @@ Artisan::command('inspire', function () {
 Schedule::command('learners:fail-stale-runs --minutes=15')
     ->everyMinute()
     ->withoutOverlapping();
+
+    // Dispatch incremental learner synchronization every day at 2:00 AM.
+Schedule::command('learners:dispatch-incremental')
+    ->dailyAt('02:00')
+    ->timezone('Asia/Kolkata')
+    ->withoutOverlapping();
