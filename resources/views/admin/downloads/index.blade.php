@@ -700,62 +700,74 @@
 
                             {{-- ACTION --}}
 
-                            <td>
+
+                            <td class="export-actions-cell">
 
                                 @if($export->status === 'completed' && $export->file_path)
 
-                                    <a
-                                        href="{{ route('admin.downloads.download', $export) }}"
-                                        class="export-download-btn">
+                                    <div class="export-actions">
 
-                                        ↓ Download
+                                        <a
+                                            href="{{ route('admin.downloads.show', $export) }}"
+                                            class="export-action-link export-action-view">
+                                            <span>View</span>
+                                        </a>
 
-                                    </a>
+                                        <a
+                                            href="{{ route('admin.downloads.download', $export) }}"
+                                            class="export-action-link export-action-download">
+                                            <span>↓</span> Download
+                                        </a>
 
-                                @elseif($export->status === 'processing')
+                                    </div>
 
-                                    <span class="export-waiting">
-                                        Processing…
-                                    </span>
+                                @elseif(in_array($export->status, ['processing', 'queued']))
 
-                                @elseif($export->status === 'queued')
+                                    <div class="export-actions">
 
-                                    <form action="{{ route('admin.downloads.process', $export->id) }}" method="POST" style="display: inline-block;">
-                                    @csrf
+                                        <a
+                                            href="{{ route('admin.downloads.show', $export) }}"
+                                            class="export-action-link export-action-view">
+                                            View Progress <span>→</span>
+                                        </a>
 
-                                    <button type="submit" class="btn btn-primary">
-                                        ⚙ Process Now
-                                    </button>
-                                </form>
+                                    </div>
 
                                 @elseif($export->status === 'failed')
 
-                                    <form
-                                        method="POST"
-                                        action="{{ route('admin.downloads.process', $export) }}"
-                                        style="display:inline;">
+                                    <div class="export-actions">
 
-                                        @csrf
+                                        <a
+                                            href="{{ route('admin.downloads.show', $export) }}"
+                                            class="export-action-link export-action-view">
+                                            View Details
+                                        </a>
 
-                                        <button
-                                            type="submit"
-                                            class="export-process-btn">
+                                        <form
+                                            method="POST"
+                                            action="{{ route('admin.downloads.process', $export) }}"
+                                            class="export-action-form">
 
-                                            ↻ Retry
+                                            @csrf
 
-                                        </button>
+                                            <button
+                                                type="submit"
+                                                class="export-action-link export-action-retry">
+                                                <span>↻</span> Retry
+                                            </button>
 
-                                    </form>
+                                        </form>
+
+                                    </div>
 
                                 @else
 
-                                    <span class="export-export-failed">
-                                        —
-                                    </span>
+                                    <span class="export-action-empty">—</span>
 
                                 @endif
 
                             </td>
+
 
                         </tr>
 

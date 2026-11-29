@@ -226,31 +226,31 @@ class DownloadController extends Controller
         ));
     }
 
-    public function status(LearnerExport $export): JsonResponse
-    {
-        $admin = auth('admin')->user();
+    // public function status(LearnerExport $export): JsonResponse
+    // {
+    //     $admin = auth('admin')->user();
 
-        abort_unless(
-            $admin &&
-            (int) $export->admin_id === (int) $admin->id,
-            403
-        );
+    //     abort_unless(
+    //         $admin &&
+    //         (int) $export->admin_id === (int) $admin->id,
+    //         403
+    //     );
 
-        return response()->json([
-            'id' => $export->id,
-            'status' => $export->status,
-            'total_records' => $export->total_records,
-            'file_name' => $export->file_name,
-            'started_at' => optional($export->started_at)
-                ->format('d M Y, h:i A'),
-            'completed_at' => optional($export->completed_at)
-                ->format('d M Y, h:i A'),
-            'download_url' => $export->status === 'completed'
-                ? route('admin.downloads.download', $export)
-                : null,
-            'error_message' => $export->error_message,
-        ]);
-    }
+    //     return response()->json([
+    //         'id' => $export->id,
+    //         'status' => $export->status,
+    //         'total_records' => $export->total_records,
+    //         'file_name' => $export->file_name,
+    //         'started_at' => optional($export->started_at)
+    //             ->format('d M Y, h:i A'),
+    //         'completed_at' => optional($export->completed_at)
+    //             ->format('d M Y, h:i A'),
+    //         'download_url' => $export->status === 'completed'
+    //             ? route('admin.downloads.download', $export)
+    //             : null,
+    //         'error_message' => $export->error_message,
+    //     ]);
+    // }
 
 
 
@@ -321,4 +321,94 @@ public function download(Export $export)
             $export->file_name
         );
     }
+
+
+
+
+
+
+/**
+ * Display the live monitoring page for an Admin export.
+ */
+public function show(Export $export)
+{
+    $admin = auth('admin')->user();
+
+    abort_unless($admin, 403);
+
+    // Only the Admin who requested this export can view its details.
+    abort_unless(
+        $export->requested_by_type === Admin::class &&
+        (int) $export->requested_by_id === (int) $admin->id,
+        403
+    );
+
+    return view('admin.downloads.show', compact('export'));
+}
+
+        /**
+         * Return the latest persisted progress of an Admin export.
+         */
+        public function status(Export $export): JsonResponse
+        {
+            $admin = auth('admin')->user();
+
+            abort_unless($admin, 403);
+
+            // Verify export ownership before returning monitoring information.
+            abort_unless(
+                $export->requested_by_type === Admin::class &&
+                (int) $export->requested_by_id === (int) $admin->id,
+                403
+            );
+
+            // Calculate the latest export progress.
+            $total = (int) ($export->total_records ?? 0);
+            $processed = (int) ($export->processed_records ?? 0);
+            $remaining = max(0, $total - $processed);
+
+            $percentage = $total > 0
+                ? round(min(100, ($processed / $total) * 100), 2)
+                : 0;
+
+            // Format custom timestamps safely.
+            $startedAt = $export->started_at
+                ? \Illuminate\Support\Carbon::parse($export->started_at)->toIso8601String()
+                : null;
+
+            $completedAt = $export->completed_at
+                ? \Illuminate\Support\Carbon::parse($export->completed_at)->toIso8601String()
+                : null;
+
+            return response()->json([
+                'id' => $export->id,
+                'title' => $export->title,
+                'type' => $export->type,
+                'status' => $export->status,
+
+                'total_records' => $total,
+                'processed_records' => $processed,
+                'remaining_records' => $remaining,
+                'percentage' => $percentage,
+
+                'estimated_seconds_remaining' =>
+                    $export->estimated_seconds_remaining,
+
+                'started_at' => $startedAt,
+                'completed_at' => $completedAt,
+                'updated_at' => $export->updated_at?->toIso8601String(),
+
+                'file_name' => $export->file_name,
+
+                'download_url' => $export->status === 'completed'
+                    ? route('admin.downloads.download', $export)
+                    : null,
+
+                'error_message' => $export->error_message,
+            ]);
+        }
+
+
+
+
 }

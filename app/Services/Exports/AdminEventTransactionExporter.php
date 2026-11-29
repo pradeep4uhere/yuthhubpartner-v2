@@ -14,6 +14,9 @@ use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use RuntimeException;
 use Throwable;
+use PhpOffice\PhpSpreadsheet\Settings;
+use Symfony\Component\Cache\Adapter\FilesystemAdapter;
+use Symfony\Component\Cache\Psr16Cache;
 
 class AdminEventTransactionExporter
 {
@@ -72,6 +75,17 @@ class AdminEventTransactionExporter
         $filePath = $directory . '/' . $fileName;
 
         Storage::disk('local')->makeDirectory($directory);
+        // Configure disk-based cell caching before creating the spreadsheet.
+        $cacheAdapter = new FilesystemAdapter(
+            'phpspreadsheet_export_' . $export->id,
+            0,
+            storage_path('framework/cache/phpspreadsheet')
+        );
+
+        Settings::setCache(new Psr16Cache($cacheAdapter));
+
+        // Create the spreadsheet after configuring cell caching.
+
 
         $spreadsheet = new Spreadsheet();
 
@@ -243,7 +257,11 @@ class AdminEventTransactionExporter
 
             throw $exception;
         } finally {
+            // Disconnect worksheet objects and release spreadsheet memory.
             $spreadsheet->disconnectWorksheets();
+
+            // Remove temporary cached cell data after the XLSX is saved.
+            $cacheAdapter->clear();
         }
     }
 }

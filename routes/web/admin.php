@@ -386,6 +386,10 @@ Route::prefix('admin')->name('admin.')->group(function (): void {
         Route::get('/downloads', [DownloadController::class, 'index'])
             ->name('downloads.index');
 
+        // Display live export monitoring page.
+        Route::get('/downloads/{export}', [DownloadController::class, 'show'])
+            ->name('downloads.show');
+
         Route::get('/downloads/{export}/download', [DownloadController::class, 'download'])
             ->name('downloads.download');
 

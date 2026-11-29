@@ -1124,3 +1124,120 @@ RESPONSIVE
 
 
 }
+
+
+/* =========================================================
+   Admin Downloads - Action Buttons
+========================================================= */
+
+.export-actions-cell {
+    min-width: 190px;
+    padding: 12px 14px !important;
+    vertical-align: middle !important;
+}
+
+.export-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    flex-wrap: nowrap;
+    gap: 8px;
+    width: 100%;
+}
+
+.export-action-form {
+    display: inline-flex !important;
+    align-items: center;
+    flex: 0 0 auto;
+    margin: 0 !important;
+    padding: 0 !important;
+}
+
+.export-action-link {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    flex: 0 0 auto;
+    width: auto !important;
+    min-width: 0;
+    min-height: 34px;
+    margin: 0 !important;
+    padding: 0 12px !important;
+    border: 1px solid transparent !important;
+    border-radius: 7px !important;
+    font-family: inherit;
+    font-size: 11px !important;
+    font-weight: 700 !important;
+    line-height: 1 !important;
+    text-align: center;
+    text-decoration: none !important;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+/* View / View Details / View Progress */
+
+.export-action-view {
+    color: #ffffff !important;
+    background: #101e43 !important;
+    border-color: #101e43 !important;
+}
+
+.export-action-view:hover {
+    color: #ffffff !important;
+    background: #2865dc !important;
+    border-color: #2865dc !important;
+}
+
+/* Download */
+
+.export-action-download {
+    color: #ffffff !important;
+    background: #168451 !important;
+    border-color: #168451 !important;
+}
+
+.export-action-download:hover {
+    color: #ffffff !important;
+    background: #116b40 !important;
+    border-color: #116b40 !important;
+}
+
+/* Retry */
+
+.export-action-retry {
+    color: #ffffff !important;
+    background: #2865dc !important;
+    border-color: #2865dc !important;
+}
+
+.export-action-retry:hover {
+    color: #ffffff !important;
+    background: #1d53bd !important;
+    border-color: #1d53bd !important;
+}
+
+.export-action-empty {
+    color: #a0a9b8;
+    font-size: 13px;
+}
+
+/* Responsive table */
+
+@media (max-width: 768px) {
+    .export-actions-cell {
+        min-width: 175px;
+    }
+
+    .export-actions {
+        gap: 6px;
+    }
+
+    .export-action-link {
+        min-height: 32px;
+        padding: 0 9px !important;
+        font-size: 10px !important;
+    }
+}

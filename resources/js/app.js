@@ -5,25 +5,44 @@ import PartnerWorkspace from './components/PartnerWorkspace.jsx';
 import AdminDashboard from './components/AdminDashboard.jsx';
 import FieldAgentDashboard from './field-agent/FieldAgentDashboard.jsx';
 import PartnerDashboard from './partner/PartnerDashboard.jsx';
+
 import AdminLearners from './components/AdminDashboard/Leaner/AdminLearners.jsx';
 import LearnerSync from './components/AdminDashboard/LearnerSync.jsx';
-import PlacementPartnerDashboard from './components/PlacementPartnerDashboard/PlacementPartnerDashboard.jsx';
 import LearnerCourseImport from './components/AdminDashboard/LearnerCourseImport.jsx';
 import AdminEventTransactions from './components/AdminDashboard/EventTransactions/AdminEventTransactions.jsx';
+
+import PlacementPartnerDashboard from './components/PlacementPartnerDashboard/PlacementPartnerDashboard.jsx';
 
 // Admin Support & Tickets
 import AdminSupport from './components/AdminDashboard/Support/AdminSupport.jsx';
 import AdminAnnouncements from './components/AdminDashboard/Announcements/AdminAnnouncements.jsx';
+
+// Admin Downloads - Export Monitoring
+import ExportDetails from './components/AdminDashboard/Downloads/ExportDetails.jsx';
+
+/*
+|--------------------------------------------------------------------------
+| React Components Registry
+|--------------------------------------------------------------------------
+|
+| Register all React components using their data-react-app identifiers.
+|
+*/
 
 const components = {
     'partner-workspace': PartnerWorkspace,
     'admin-dashboard': AdminDashboard,
     'field-agent-dashboard': FieldAgentDashboard,
     'partner-dashboard': PartnerDashboard,
+
+    // Admin Learners
     'admin-learners': AdminLearners,
     'admin-learner-sync': LearnerSync,
     'admin-learner-course-import': LearnerCourseImport,
     'admin-event-transactions': AdminEventTransactions,
+
+    // Admin Downloads
+    'admin-export-details': ExportDetails,
 
     // Placement Partner Dashboard
     'placement-partner-dashboard': PlacementPartnerDashboard,
@@ -33,38 +52,81 @@ const components = {
     'admin-announcements': AdminAnnouncements,
 };
 
+/*
+|--------------------------------------------------------------------------
+| Mount React Applications
+|--------------------------------------------------------------------------
+|
+| Find all elements containing data-react-app and mount the registered
+| React component inside each element.
+|
+*/
+
 document.querySelectorAll('[data-react-app]').forEach((element) => {
     const Component = components[element.dataset.reactApp];
 
     if (!Component) {
+        console.warn(
+            `React component not registered: ${element.dataset.reactApp}`
+        );
+
         return;
     }
 
-    // Read Field Agent information.
+    /*
+    |--------------------------------------------------------------------------
+    | Read Field Agent Information
+    |--------------------------------------------------------------------------
+    */
+
     const agent = element.dataset.agent
         ? JSON.parse(element.dataset.agent)
         : {};
 
-    // Read Partner information.
+    /*
+    |--------------------------------------------------------------------------
+    | Read Partner Information
+    |--------------------------------------------------------------------------
+    */
+
     const partner = element.dataset.partner
         ? JSON.parse(element.dataset.partner)
         : {};
 
-    // Read Partner Center information.
+    /*
+    |--------------------------------------------------------------------------
+    | Read Partner Center Information
+    |--------------------------------------------------------------------------
+    */
+
     const centers = element.dataset.centers
         ? JSON.parse(element.dataset.centers)
         : [];
 
-    // Read Placement Partner information.
+    /*
+    |--------------------------------------------------------------------------
+    | Read Placement Partner Information
+    |--------------------------------------------------------------------------
+    */
+
     const placementPartner = element.dataset.placementPartner
         ? JSON.parse(element.dataset.placementPartner)
         : {};
 
+    /*
+    |--------------------------------------------------------------------------
+    | Mount Registered React Component
+    |--------------------------------------------------------------------------
+    */
+
     createRoot(element).render(
         createElement(Component, {
+
+            // General application properties.
             partnerName: element.dataset.partnerName,
             adminName: element.dataset.adminName,
 
+            // Field Agent and Partner information.
             agent,
             partner,
             centers,
@@ -74,7 +136,7 @@ document.querySelectorAll('[data-react-app]').forEach((element) => {
             placementPartnerName: element.dataset.placementPartnerName,
             logoutUrl: element.dataset.logoutUrl,
 
-            // Admin dashboard permissions.
+            // Admin Dashboard permissions.
             canManageAdmins:
                 element.dataset.canManageAdmins === 'true',
 
@@ -105,6 +167,7 @@ document.querySelectorAll('[data-react-app]').forEach((element) => {
             canViewErrorLogs:
                 element.dataset.canViewErrorLogs === 'true',
 
+            // Field Agent properties.
             fieldAgentName: element.dataset.fieldAgentName,
             fieldAgentStatus: element.dataset.fieldAgentStatus,
 
@@ -135,11 +198,28 @@ document.querySelectorAll('[data-react-app]').forEach((element) => {
             canDelete: element.dataset.canDelete === 'true',
             canExport: element.dataset.canExport === 'true',
 
+            // Admin Support permissions.
             canViewSupportTickets:
-            element.dataset.canViewSupportTickets === 'true',
+                element.dataset.canViewSupportTickets === 'true',
+
             // Admin Announcement permissions.
             canViewAnnouncements:
                 element.dataset.canViewAnnouncements === 'true',
+
+            /*
+            |--------------------------------------------------------------------------
+            | Admin Downloads - Export Monitoring
+            |--------------------------------------------------------------------------
+            |
+            | These URLs are supplied by the Laravel Blade monitoring page.
+            | ExportDetails uses exportStatusUrl to poll the latest status.
+            | exportIndexUrl allows navigation back to Downloads.
+            |
+            */
+
+            exportStatusUrl: element.dataset.exportStatusUrl,
+            exportIndexUrl: element.dataset.exportIndexUrl,
+
         }),
     );
 });
