@@ -837,9 +837,11 @@ class EventTransactionController extends Controller
             'filters' => $validated,
         ]);
 
-        return response()->json([
+       return response()->json([
             'success' => true,
-            'message' => 'Event Transactions export has been queued successfully. You can download it from Admin Downloads.',
+            'message' => 'Event Transactions export has been queued successfully. You can download it from here:',
+            'download_page_url' => route('admin.downloads.index'),
+            'download_page_text' => 'Go to Downloads Page',
             'export_id' => $export->id,
             'status' => $export->status,
         ], 202);

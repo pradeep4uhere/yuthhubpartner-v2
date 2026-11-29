@@ -117,7 +117,7 @@ export default function AdminEventTransactions({
     const [transactions, setTransactions] = useState([]);
     const [selectedTransactionId, setSelectedTransactionId] = useState(null);
     const [exporting, setExporting] = useState(false);
-    const [exportMessage, setExportMessage] = useState("");
+    const [exportMessage, setExportMessage] = useState(null);
     const [exportError, setExportError] = useState("");
     const [meta, setMeta] = useState({
         current_page: 1,
@@ -152,7 +152,7 @@ export default function AdminEventTransactions({
 
         try {
             setExporting(true);
-            setExportMessage("");
+            setExportMessage(null);
             setExportError("");
 
             const response = await fetch(exportUrl, {
@@ -176,10 +176,13 @@ export default function AdminEventTransactions({
                 );
             }
 
-            setExportMessage(
-                result.message ||
-                    "Export queued successfully. Check Admin Downloads.",
-            );
+            // Store the complete response so the message and Downloads link can render.
+            setExportMessage({
+                message: result.message || "Export queued successfully.",
+                download_page_url: result.download_page_url || "",
+                download_page_text:
+                    result.download_page_text || "Go to Downloads Page",
+            });
         } catch (requestError) {
             setExportError(requestError.message);
         } finally {
@@ -543,8 +546,18 @@ export default function AdminEventTransactions({
                         className="aet-export-message aet-export-success"
                         role="status"
                     >
-                        <CheckCircle2 size={16} />
-                        <span>{exportMessage}</span>
+                        <CheckCircle2 size={17} />
+
+                        <span>{exportMessage.message}</span>
+
+                        {exportMessage.download_page_url && (
+                            <a
+                                href={exportMessage.download_page_url}
+                                className="yp-export-download-link"
+                            >
+                                {exportMessage.download_page_text}
+                            </a>
+                        )}
                     </div>
                 )}
 
