@@ -3,8 +3,43 @@
 use App\Http\Controllers\FieldAgentPortalController;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\FieldAgentPasswordResetController;
+use App\Http\Controllers\FieldAgentMpinResetController;
 
 Route::prefix('field-agent')->name('field-agent.')->group(function (): void {
+
+
+
+        // Field Agent MPIN reset using registered mobile OTP.
+        Route::get('/mpin-reset', [
+            FieldAgentMpinResetController::class,
+            'showRequest',
+        ])->name('mpin.reset.request');
+
+        Route::post('/mpin-reset/send-otp', [
+            FieldAgentMpinResetController::class,
+            'sendOtp',
+        ])->middleware('throttle:3,1')->name('mpin.reset.send-otp');
+
+        Route::get('/mpin-reset/verify-otp', [
+            FieldAgentMpinResetController::class,
+            'showVerifyOtp',
+        ])->name('mpin.reset.otp');
+
+        Route::post('/mpin-reset/verify-otp', [
+            FieldAgentMpinResetController::class,
+            'verifyOtp',
+        ])->middleware('throttle:5,1')->name('mpin.reset.verify-otp');
+
+        Route::get('/mpin-reset/new', [
+            FieldAgentMpinResetController::class,
+            'showResetMpin',
+        ])->name('mpin.reset.new');
+
+        Route::post('/mpin-reset/new', [
+            FieldAgentMpinResetController::class,
+            'updateMpin',
+        ])->middleware('throttle:5,1')->name('mpin.reset.update');
+
 
     // =====================================================
     // FIELD AGENT FORGOT PASSWORD / OTP ROUTES

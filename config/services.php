@@ -45,5 +45,11 @@ return [
         'api_key' => env('SMS_API_KEY'),
         'sender_id' => env('SMS_SENDER_ID'),
         'route' => env('SMS_ROUTE', 1),
+
+        'success_codes' => array_filter(
+            array_map('trim', explode(',', env('SMS_SUCCESS_CODES', '')))
+        ),
     ],
+
+
 ];

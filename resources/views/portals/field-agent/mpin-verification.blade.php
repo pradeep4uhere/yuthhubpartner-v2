@@ -198,6 +198,13 @@
                         <span class="rbk-button-spinner" aria-hidden="true"></span>
                     </button>
                 </form>
+                <div class="rbk-reset-mpin">
+                <span>Forgot your MPIN?</span>
+                <a href="{{ route('field-agent.mpin.reset.request') }}">
+                    Reset MPIN using OTP
+                    <span aria-hidden="true">→</span>
+                </a>
+            </div>
 
                 <div class="rbk-card-divider"></div>
 
@@ -1047,6 +1054,45 @@
             transition-duration: .01ms !important;
         }
     }
+
+    /* Forgot MPIN - Reset using OTP link */
+.rbk-reset-mpin {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 18px;
+    font-size: 12px;
+}
+
+.rbk-reset-mpin > span {
+    color: #929aaa;
+    font-weight: 500;
+}
+
+.rbk-reset-mpin a {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: #2865dc;
+    font-weight: 700;
+    text-decoration: none;
+    transition: color .2s ease;
+}
+
+.rbk-reset-mpin a:hover {
+    color: #174da8;
+    text-decoration: underline;
+}
+
+.rbk-reset-mpin a span {
+    transition: transform .2s ease;
+}
+
+.rbk-reset-mpin a:hover span {
+    transform: translateX(3px);
+}
 </style>
 
 <script>
