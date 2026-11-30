@@ -603,6 +603,12 @@
             </button>
 
         </form>
+        <div style="display:flex;justify-content:flex-end;margin-top:8px;">
+                <a href="{{ route('field-agent.password.request') }}"
+                style="font-size:13px;font-weight:600;color:#2865dc;text-decoration:none;">
+                    Forgot Password?
+                </a>
+            </div>
 
         <div class="fa-login__support">
             <i class="fa-solid fa-shield-halved"

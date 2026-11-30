@@ -2,8 +2,58 @@
 
 use App\Http\Controllers\FieldAgentPortalController;
 use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\FieldAgentPasswordResetController;
 
 Route::prefix('field-agent')->name('field-agent.')->group(function (): void {
+
+    // =====================================================
+    // FIELD AGENT FORGOT PASSWORD / OTP ROUTES
+    // =====================================================
+
+    // Display forgot password page.
+    Route::get('/forgot-password', [
+        FieldAgentPasswordResetController::class,
+        'showForgotPassword',
+    ])->middleware('guest:field_agent')
+        ->name('password.request');
+
+    // Send OTP to registered mobile number.
+    Route::post('/forgot-password/send-otp', [
+        FieldAgentPasswordResetController::class,
+        'sendOtp',
+    ])->middleware(['guest:field_agent', 'throttle:3,1'])
+        ->name('password.send-otp');
+
+    // Display OTP verification page.
+    Route::get('/forgot-password/verify-otp', [
+        FieldAgentPasswordResetController::class,
+        'showVerifyOtp',
+    ])->middleware('guest:field_agent')
+        ->name('password.otp');
+
+    // Verify OTP.
+    Route::post('/forgot-password/verify-otp', [
+        FieldAgentPasswordResetController::class,
+        'verifyOtp',
+    ])->middleware(['guest:field_agent', 'throttle:5,1'])
+        ->name('password.verify-otp');
+
+    // Display new password page.
+    Route::get('/forgot-password/reset', [
+        FieldAgentPasswordResetController::class,
+        'showResetPassword',
+    ])->middleware('guest:field_agent')
+        ->name('password.reset');
+
+    // Update password.
+    Route::post('/forgot-password/reset', [
+        FieldAgentPasswordResetController::class,
+        'updatePassword',
+    ])->middleware(['guest:field_agent', 'throttle:5,1'])
+        ->name('password.update');
+
+
+
 
     // Field Agent login page.
     Route::get('/login', [FieldAgentPortalController::class, 'create'])
