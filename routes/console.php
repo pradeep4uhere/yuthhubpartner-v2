@@ -17,3 +17,9 @@ Schedule::command('learners:dispatch-incremental')
     ->dailyAt('02:00')
     ->timezone('Asia/Kolkata')
     ->withoutOverlapping();
+
+    // Synchronize learner assignments every night at 2 AM.
+Schedule::command('learners:sync-field-agent-assignments')
+    ->dailyAt('04:00')
+    ->timezone('Asia/Kolkata')
+    ->withoutOverlapping();
