@@ -617,7 +617,7 @@
                             <th>Learner</th>
                             <th>Mobile</th>
                             <th>Program</th>
-                            <th>Partner</th>
+                            <th>Created At</th>
                             <th>Field Agent</th>
                             <th>Location</th>
                             <th>Course</th>
@@ -692,14 +692,10 @@
                                     <div class="learner-partner">
 
                                         <strong>
-                                            {{ $learner->partner?->name ?: '—' }}
+                                            {{ $learner->created_at?: '—' }}
                                         </strong>
 
-                                        @if($learner->partnerCenter)
-                                            <small>
-                                                {{ $learner->partnerCenter->name }}
-                                            </small>
-                                        @endif
+
 
                                     </div>
 

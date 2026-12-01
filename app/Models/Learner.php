@@ -76,14 +76,28 @@ class Learner extends Model
 
 
 
+    /**
+     * Get the partner associated with this learner.
+     */
     public function partner()
     {
-        return $this->belongsTo(Partner::class, 'partner_id');
+        return $this->belongsTo(
+            \App\Models\Partner::class,
+            'partner_id',
+            'id'
+        );
     }
 
+    /**
+     * Get the partner center associated with this learner.
+     */
     public function partnerCenter()
     {
-        return $this->belongsTo(PartnerCenter::class, 'partner_center_id');
+        return $this->belongsTo(
+            \App\Models\PartnerCenter::class,
+            'partner_center_id',
+            'id'
+        );
     }
 
 
