@@ -11,7 +11,7 @@ class DeleteDuplicateLearners extends Command
     protected $signature = 'learners:delete-duplicates
                             {--apply : Actually delete eligible duplicate learners}';
 
-    protected $description = 'Delete duplicate learners that have no linked event transactions';
+    protected $description = 'Delete old duplicate learners without event transactions while retaining the latest learner';
 
     /**
      * Execute the duplicate learner deletion command.
@@ -20,83 +20,75 @@ class DeleteDuplicateLearners extends Command
     {
         $db = DB::connection();
 
-        $mapping = $this->buildDuplicateQuery();
+        try {
+            $mapping = $this->buildDuplicateQuery();
 
-        $eligibleQuery = $db->table('learners as l')
-            ->joinSub(
-                clone $mapping,
-                'duplicates',
-                'duplicates.old_learner_id',
-                '=',
-                'l.id'
-            )
-            ->whereNotExists(function ($query) {
-                $query->selectRaw('1')
-                    ->from('event_transactions as et')
-                    ->whereColumn('et.learner_id', 'l.id');
-            });
+            $eligibleQuery = $db->table('learners')
+                ->whereIn('id', clone $mapping)
+                ->whereNotExists(function ($query) {
+                    $query->selectRaw('1')
+                        ->from('event_transactions as et')
+                        ->whereColumn('et.learner_id', 'learners.id');
+                });
 
-        $eligibleCount = (clone $eligibleQuery)->count();
+            $eligibleCount = (clone $eligibleQuery)->count();
 
-        $this->info('Duplicate Learner Deletion Report');
+            $this->newLine();
+            $this->info('Duplicate Learner Deletion Report');
 
-        $this->table(
-            ['Description', 'Count'],
-            [
-                ['Eligible duplicate learners', $eligibleCount],
-            ]
-        );
-
-        if (! $this->option('apply')) {
-            $this->warn('DRY RUN: No records have been deleted.');
-
-            $this->comment(
-                'To delete eligible records, run: php artisan learners:delete-duplicates --apply'
+            $this->table(
+                ['Description', 'Count'],
+                [
+                    ['Eligible duplicate learners', $eligibleCount],
+                ]
             );
 
-            return self::SUCCESS;
-        }
+            if (! $this->option('apply')) {
+                $this->warn('DRY RUN: No records have been deleted.');
 
-        if ($eligibleCount === 0) {
-            $this->info('No eligible duplicate learners found.');
+                $this->comment(
+                    'Run with --apply to delete eligible duplicate learners.'
+                );
 
-            return self::SUCCESS;
-        }
+                return self::SUCCESS;
+            }
 
-        if (! $this->confirm(
-            "Delete {$eligibleCount} duplicate learners without event transactions?",
-            false
-        )) {
-            $this->warn('Deletion cancelled.');
+            if ($eligibleCount === 0) {
+                $this->info('No eligible duplicate learners found.');
 
-            return self::SUCCESS;
-        }
+                return self::SUCCESS;
+            }
 
-        try {
+            if (! $this->confirm(
+                "Delete {$eligibleCount} old duplicate learners?",
+                false
+            )) {
+                $this->warn('Deletion cancelled.');
+
+                return self::SUCCESS;
+            }
+
             $deletedCount = $db->transaction(function () use ($db) {
 
                 $mapping = $this->buildDuplicateQuery();
 
-                $deleteQuery = $db->table('learners as l')
-                    ->joinSub(
-                        $mapping,
-                        'duplicates',
-                        'duplicates.old_learner_id',
-                        '=',
-                        'l.id'
-                    )
+                return $db->table('learners')
+                    ->whereIn('id', $mapping)
                     ->whereNotExists(function ($query) {
                         $query->selectRaw('1')
                             ->from('event_transactions as et')
-                            ->whereColumn('et.learner_id', 'l.id');
-                    });
+                            ->whereColumn(
+                                'et.learner_id',
+                                'learners.id'
+                            );
+                    })
+                    ->delete();
 
-                return $deleteQuery->delete();
             });
 
             $this->newLine();
 
-            $this->info('Duplicate learner deletion completed.');
+            $this->info('Duplicate learner deletion completed successfully.');
 
             $this->table(
                 ['Result', 'Count'],
@@ -108,6 +100,9 @@ class DeleteDuplicateLearners extends Command
             return self::SUCCESS;
 
         } catch (Throwable $exception) {
+
+            $this->newLine();
+
             $this->error('Duplicate learner deletion failed.');
             $this->error($exception->getMessage());
 
@@ -116,13 +111,13 @@ class DeleteDuplicateLearners extends Command
     }
 
     /**
-     * Build duplicate learner mapping while retaining the lowest learner ID.
+     * Build duplicate mapping while retaining the highest learner ID.
      */
     private function buildDuplicateQuery()
     {
-        $latest = DB::table('learners')
+        $latestLearners = DB::table('learners')
             ->selectRaw(
-                'normalized_mobile, MIN(id) AS retained_learner_id'
+                'normalized_mobile, MAX(id) AS retained_learner_id'
             )
             ->whereNotNull('normalized_mobile')
             ->whereRaw("TRIM(normalized_mobile) <> ''")
@@ -131,7 +126,7 @@ class DeleteDuplicateLearners extends Command
 
         return DB::table('learners as learner')
             ->joinSub(
-                $latest,
+                $latestLearners,
                 'duplicate_groups',
                 function ($join) {
                     $join->on(
@@ -143,9 +138,9 @@ class DeleteDuplicateLearners extends Command
             )
             ->whereColumn(
                 'learner.id',
-                '>',
+                '<',
                 'duplicate_groups.retained_learner_id'
             )
-            ->selectRaw('learner.id AS old_learner_id');
+            ->select('learner.id');
     }
 }
