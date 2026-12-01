@@ -434,7 +434,7 @@
                 </div>
 
 
-                <select name="partner_id">
+                <select name="program_code">
 
                     <option value="">
                         All Partners
@@ -443,7 +443,7 @@
                     @foreach($partners as $partner)
 
                         <option
-                            value="{{ $partner->id }}"
+                            value="{{ $partner->name }}"
                             @selected(
                                 (string) $filters['partner_id']
                                 ===
@@ -467,7 +467,7 @@
                     @foreach($partnerCenters as $center)
 
                         <option
-                            value="{{ $center->id }}"
+                            value="{{ $center->name }}"
                             @selected(
                                 (string) $filters['partner_center_id']
                                 ===
@@ -552,12 +552,7 @@
                 </select>
 
 
-                <input
-                    type="text"
-                    name="program_code"
-                    value="{{ $filters['program_code'] }}"
-                    placeholder="Program code"
-                >
+
 
 
                 <input

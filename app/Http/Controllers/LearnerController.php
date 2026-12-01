@@ -23,197 +23,178 @@ class LearnerController extends Controller
 {
 
 
- public function index(Request $request)
-    {
-        $filters = [
-            'search'           => trim((string) $request->input('search')),
-            'partner_id'       => $request->input('partner_id'),
-            'partner_center_id' => $request->input('partner_center_id'),
-            'field_agent_id'   => $request->input('field_agent_id'),
-            'program_code'     => trim((string) $request->input('program_code')),
-            'course_completed' => $request->input('course_completed'),
-            'status'           => $request->input('status'),
-            'date_from'        => $request->input('date_from'),
-            'date_to'          => $request->input('date_to'),
-        ];
 
-        /*
-        |--------------------------------------------------------------------------
-        | Base Query
-        |--------------------------------------------------------------------------
-        */
+        /**
+         * Display the admin learner listing with filters, KPIs and registration trends.
+         */
+        public function index(Request $request)
+        {
+            // Collect all listing filters from the request.
+            $filters = [
+                'search' => trim((string) $request->input('search', '')),
+                'partner_id' => $request->input('partner_id'),
+                'partner_center_id' => $request->input('partner_center_id'),
+                'field_agent_id' => $request->input('field_agent_id'),
+                'program_code' => trim((string) $request->input('program_code', '')),
+                'course_completed' => $request->input('course_completed'),
+                'status' => $request->input('status'),
+                'date_from' => $request->input('date_from'),
+                'date_to' => $request->input('date_to'),
+            ];
 
-        $baseQuery = Learner::query();
+            // Build the filtered learner query.
+            $baseQuery = Learner::query();
 
-        $this->applyFilters($baseQuery, $filters);
+            $this->applyFilters($baseQuery, $filters);
 
+            // Get total learner count.
+            $totalLearners = Cache::remember(
+                'admin.learners.total',
+                now()->addMinutes(5),
+                fn () => Learner::count()
+            );
 
-        /*
-        |--------------------------------------------------------------------------
-        | KPI
-        |--------------------------------------------------------------------------
-        */
+            // Get today's learner registrations.
+            $todayLearners = Learner::whereDate('created_at', today())->count();
 
-        $totalLearners = Cache::remember(
-            'admin.learners.total',
-            now()->addMinutes(5),
-            fn () => Learner::count()
-        );
-
-        $todayLearners = Learner::query()
-            ->whereDate('created_at', today())
-            ->count();
-
-        $lastSevenDays = Learner::query()
-            ->whereBetween('created_at', [
+            // Get registrations from the last seven days.
+            $lastSevenDays = Learner::whereBetween('created_at', [
                 now()->subDays(6)->startOfDay(),
                 now()->endOfDay(),
-            ])
-            ->count();
+            ])->count();
 
-        $previousSevenDays = Learner::query()
-            ->whereBetween('created_at', [
+            // Get registrations from the previous seven days.
+            $previousSevenDays = Learner::whereBetween('created_at', [
                 now()->subDays(13)->startOfDay(),
                 now()->subDays(7)->endOfDay(),
-            ])
-            ->count();
+            ])->count();
 
-        $weeklyGrowth = 0;
+            // Calculate weekly registration growth.
+            $weeklyGrowth = 0;
 
-        if ($previousSevenDays > 0) {
-            $weeklyGrowth = round(
-                (($lastSevenDays - $previousSevenDays) / $previousSevenDays) * 100,
-                1
+            if ($previousSevenDays > 0) {
+                $weeklyGrowth = round(
+                    (($lastSevenDays - $previousSevenDays) / $previousSevenDays) * 100,
+                    1
+                );
+            }
+
+            // Get completed learners count.
+            $completedLearners = Cache::remember(
+                'admin.learners.completed',
+                now()->addMinutes(5),
+                fn () => Learner::where('course_completed', 1)->count()
             );
+
+            // Get pending learners count.
+            $pendingLearners = Cache::remember(
+                'admin.learners.pending',
+                now()->addMinutes(5),
+                fn () => Learner::where('course_completed', 0)->count()
+            );
+
+            // Get active learners count.
+            $activeLearners = Cache::remember(
+                'admin.learners.active',
+                now()->addMinutes(5),
+                fn () => Learner::where('status', 'active')->count()
+            );
+
+            // Get learners who are not assigned to any field agent.
+            $unassignedLearners = Cache::remember(
+                'admin.learners.unassigned',
+                now()->addMinutes(5),
+                fn () => Learner::whereNull('field_agent_id')->count()
+            );
+
+            // Prepare registration trend for the last seven days.
+            $trendStart = now()->subDays(6)->startOfDay();
+
+            $trendData = Learner::query()
+                ->selectRaw('DATE(created_at) as date, COUNT(*) as total')
+                ->where('created_at', '>=', $trendStart)
+                ->groupByRaw('DATE(created_at)')
+                ->orderBy('date')
+                ->pluck('total', 'date');
+
+            // Fill dates with zero registrations when no records exist.
+            $registrationTrend = collect(range(6, 0))->map(
+                function ($daysAgo) use ($trendData) {
+                    $date = now()->subDays($daysAgo);
+
+                    return [
+                        'label' => $date->format('D'),
+                        'date' => $date->format('Y-m-d'),
+                        'total' => (int) ($trendData[$date->format('Y-m-d')] ?? 0),
+                    ];
+                }
+            );
+
+            // Fetch filtered learners with their related records.
+            $learners = (clone $baseQuery)
+                ->select([
+                    'id',
+                    'first_name',
+                    'last_name',
+                    'gender',
+                    'phone_number',
+                    'normalized_mobile',
+                    'program_code',
+                    'partner_id',
+                    'partner_center_id',
+                    'field_agent_id',
+                    'city',
+                    'state',
+                    'course_completed',
+                    'status',
+                    'created_at',
+                ])
+                ->with([
+                    'partner:id,name',
+                    'partnerCenter:id,name',
+                    'fieldAgent:id,name,sakhi_id',
+                ])
+                ->orderByDesc('id')
+                ->paginate(25)
+                ->withQueryString();
+
+            // Load partner filter options.
+            $partners = Partner::query()
+                ->select(['id', 'name'])
+                ->orderBy('name')
+                ->get();
+
+            // Load partner center filter options.
+            $partnerCenters = PartnerCenter::query()
+                ->select(['id', 'name', 'partner_id'])
+                ->orderBy('name')
+                ->get();
+
+            // Load field agent filter options.
+            $fieldAgents = FieldAgent::query()
+                ->select(['id', 'name', 'sakhi_id'])
+                ->orderBy('name')
+                ->get();
+
+            // Return the learner listing view with all required data.
+            return view('admin.learners.index', compact(
+                'learners',
+                'partners',
+                'partnerCenters',
+                'fieldAgents',
+                'filters',
+                'totalLearners',
+                'todayLearners',
+                'lastSevenDays',
+                'weeklyGrowth',
+                'completedLearners',
+                'pendingLearners',
+                'activeLearners',
+                'unassignedLearners',
+                'registrationTrend'
+            ));
         }
 
-        $completedLearners = Cache::remember(
-            'admin.learners.completed',
-            now()->addMinutes(5),
-            fn () => Learner::where('course_completed', 1)->count()
-        );
-
-        $pendingLearners = Cache::remember(
-            'admin.learners.pending',
-            now()->addMinutes(5),
-            fn () => Learner::where('course_completed', 0)->count()
-        );
-
-        $activeLearners = Cache::remember(
-            'admin.learners.active',
-            now()->addMinutes(5),
-            fn () => Learner::where('status', 'active')->count()
-        );
-
-        $unassignedLearners = Cache::remember(
-            'admin.learners.unassigned',
-            now()->addMinutes(5),
-            fn () => Learner::whereNull('field_agent_id')->count()
-        );
-
-
-        /*
-        |--------------------------------------------------------------------------
-        | Last 7 Days Chart
-        |--------------------------------------------------------------------------
-        */
-
-        $trendStart = now()->subDays(6)->startOfDay();
-
-        $trendData = Learner::query()
-            ->selectRaw('DATE(created_at) as date, COUNT(*) as total')
-            ->where('created_at', '>=', $trendStart)
-            ->groupByRaw('DATE(created_at)')
-            ->orderBy('date')
-            ->pluck('total', 'date');
-
-        $registrationTrend = collect(range(6, 0))
-            ->map(function ($daysAgo) use ($trendData) {
-
-                $date = now()->subDays($daysAgo);
-
-                return [
-                    'label' => $date->format('D'),
-                    'date'  => $date->format('Y-m-d'),
-                    'total' => (int) ($trendData[$date->format('Y-m-d')] ?? 0),
-                ];
-            });
-
-
-        /*
-        |--------------------------------------------------------------------------
-        | Main Learner Listing
-        |--------------------------------------------------------------------------
-        */
-
-        $learners = (clone $baseQuery)
-            ->select([
-                'id',
-                'first_name',
-                'last_name',
-                'gender',
-                'phone_number',
-                'normalized_mobile',
-                'program_code',
-                'partner_id',
-                'partner_center_id',
-                'field_agent_id',
-                'city',
-                'state',
-                'course_completed',
-                'status',
-                'created_at',
-            ])
-            ->with([
-                'partner:id,name',
-                'partnerCenter:id,name',
-                'fieldAgent:id,name,sakhi_id',
-            ])
-            ->orderByDesc('id')
-            ->paginate(25)
-            ->withQueryString();
-
-
-        /*
-        |--------------------------------------------------------------------------
-        | Filter Data
-        |--------------------------------------------------------------------------
-        */
-
-        $partners = Partner::query()
-            ->select(['id', 'name'])
-            ->orderBy('name')
-            ->get();
-
-        $partnerCenters = PartnerCenter::query()
-            ->select(['id', 'name', 'partner_id'])
-            ->orderBy('name')
-            ->get();
-
-        $fieldAgents = FieldAgent::query()
-            ->select(['id', 'name', 'sakhi_id'])
-            ->orderBy('name')
-            ->get();
-
-       
-
-        return view('admin.learners.index', compact(
-            'learners',
-            'partners',
-            'partnerCenters',
-            'fieldAgents',
-            'filters',
-            'totalLearners',
-            'todayLearners',
-            'lastSevenDays',
-            'weeklyGrowth',
-            'completedLearners',
-            'pendingLearners',
-            'activeLearners',
-            'unassignedLearners',
-            'registrationTrend',
-        ));
-    }
 
 
     /*
@@ -230,10 +211,10 @@ class LearnerController extends Controller
 
             $query->where(function ($q) use ($search) {
 
-                $q->where('first_name', 'like', "{$search}%")
-                    ->orWhere('last_name', 'like', "{$search}%")
-                    ->orWhere('normalized_mobile', 'like', "{$search}%")
-                    ->orWhere('program_code', 'like', "{$search}%");
+                $q->where('first_name', 'LIKE', "{$search}%")
+                    ->orWhere('last_name', 'LIKE', "{$search}%")
+                    ->orWhere('normalized_mobile', 'LIKE', "{$search}%")
+                    ->orWhere('program_code', 'LIKE', "{$search}%");
             });
         }
 
@@ -242,7 +223,7 @@ class LearnerController extends Controller
         }
 
         if (!empty($filters['partner_center_id'])) {
-            $query->where('partner_center_id', $filters['partner_center_id']);
+            $query->where('unit', $filters['partner_center_id']);
         }
 
         if (!empty($filters['field_agent_id'])) {
@@ -252,7 +233,7 @@ class LearnerController extends Controller
         if ($filters['program_code'] !== '') {
             $query->where(
                 'program_code',
-                'like',
+                'LIKE',
                 $filters['program_code'] . '%'
             );
         }
