@@ -1845,3 +1845,53 @@ Morder NAvigation**/
     }
 }
 
+
+.admin-impersonation-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 14px 18px;
+    margin-bottom: 5px;
+    margin-top: 1px;
+    background: #fff7e6;
+    border: 1px solid #f2d49b;
+    border-radius: 1px;
+}
+
+.admin-impersonation-banner div {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.admin-impersonation-banner strong {
+    color: #8a5200;
+    font-size: 14px;
+}
+
+.admin-impersonation-banner span {
+    color: #72521e;
+    font-size: 13px;
+}
+
+.admin-impersonation-banner button {
+    border: 0;
+    border-radius: 8px;
+    padding: 10px 16px;
+    background: #101e43;
+    color: #fff;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.admin-impersonation-banner button:hover {
+    background: #2865dc;
+}
+
+@media (max-width: 600px) {
+    .admin-impersonation-banner {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+}

@@ -917,6 +917,19 @@
 
                                     @endcan
 
+                                    @can('field_agents.impersonate')
+                                    <form method="POST"
+                                        action="{{ route('admin.field-agents.impersonate', $fieldAgent) }}"
+                                        onsubmit="return confirm('Login to this Field Agent dashboard?')">
+
+                                        @csrf
+
+                                        <button type="submit" class="field-agent-login-as-btn">
+                                            Login as Agent
+                                        </button>
+                                    </form>
+                                @endcan
+
                                 </div>
 
                             </td>

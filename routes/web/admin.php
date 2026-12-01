@@ -22,10 +22,20 @@ use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\LearnerSyncController;
 use App\Http\Controllers\Admin\LearnerCourseImportController;
 use App\Http\Controllers\Admin\AdminAnnouncementPageController;
+use App\Http\Controllers\Admin\FieldAgentImpersonationController;
 
 Route::prefix('admin')->name('admin.')->group(function (): void {
 
-
+    // Start secure Field Agent impersonation using the Admin guard.
+    Route::post(
+        '/field-agents/{fieldAgent}/impersonate',
+        [FieldAgentImpersonationController::class, 'start']
+    )
+        ->middleware([
+            'auth:admin',
+            'can:field_agents.impersonate',
+        ])
+        ->name('field-agents.impersonate');
     /*
     |--------------------------------------------------------------------------
     | Learner Course CSV Import

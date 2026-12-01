@@ -89,6 +89,7 @@ class AdminRoleSeeder extends Seeder
             'field_agents.update',
             'field_agents.delete',
             'field_agents.export',
+            'field_agents.impersonate',
 
             // Downloads
             'downloads.view',

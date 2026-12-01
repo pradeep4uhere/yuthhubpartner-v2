@@ -7,8 +7,43 @@
 @endpush
 
 @section('content')
+
+
     <main class="field-agent-app" id="field-agent-app">
 
+@if(session()->has('admin_field_agent_impersonation'))
+    @php
+        $impersonation = session('admin_field_agent_impersonation');
+
+        $validImpersonation =
+            auth('admin')->check()
+            && (string) ($impersonation['admin_id'] ?? '') ===
+                (string) auth('admin')->id()
+            && (int) ($impersonation['field_agent_id'] ?? 0) ===
+                (int) auth('field_agent')->id();
+    @endphp
+
+    @if($validImpersonation)
+        <div class="admin-impersonation-banner">
+            <div>
+                <strong>Admin View Mode</strong>
+                <span>
+                    You are viewing this dashboard as
+                    {{ auth('field_agent')->user()->name }}.
+                </span>
+            </div>
+
+            <form method="POST"
+                  action="{{ route('field-agent.impersonation.exit') }}">
+                @csrf
+
+                <button type="submit">
+                    Exit Agent View
+                </button>
+            </form>
+        </div>
+    @endif
+@endif
         {{-- Mobile drawer overlay --}}
         <div
             class="field-agent-drawer-overlay"

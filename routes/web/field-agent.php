@@ -4,10 +4,15 @@ use App\Http\Controllers\FieldAgentPortalController;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\FieldAgentPasswordResetController;
 use App\Http\Controllers\FieldAgentMpinResetController;
+use App\Http\Controllers\Admin\FieldAgentImpersonationController;
 
 Route::prefix('field-agent')->name('field-agent.')->group(function (): void {
 
-
+        // Exit Admin impersonation and return to the Admin panel.
+        Route::post(
+            '/impersonation/exit',
+            [FieldAgentImpersonationController::class, 'stop']
+        )->name('impersonation.exit');
 
         // Field Agent MPIN reset using registered mobile OTP.
         Route::get('/mpin-reset', [

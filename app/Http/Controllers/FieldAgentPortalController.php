@@ -92,12 +92,29 @@ class FieldAgentPortalController extends Controller
             return $this->logout($request);
         }
 
-        if ($fieldAgent->mpin_login_enabled) {
+        $impersonation = $request->session()->get(
+            'admin_field_agent_impersonation'
+        );
+
+        $isAdminImpersonating =
+            Auth::guard('admin')->check()
+            && is_array($impersonation)
+            && (string) ($impersonation['admin_id'] ?? '') ===
+                (string) Auth::guard('admin')->id()
+            && (int) ($impersonation['field_agent_id'] ?? 0) ===
+                (int) $fieldAgent->id;
+
+        if ($fieldAgent->mpin_login_enabled && ! $isAdminImpersonating) {
             if (! $request->session()->get('field_agent_mpin_verified', false)) {
                 $request->session()->put('field_agent_mpin_pending', true);
 
                 return redirect()->route('field-agent.mpin.verify');
             }
+        } elseif (! $isAdminImpersonating) {
+            $request->session()->forget([
+                'field_agent_mpin_pending',
+                'field_agent_mpin_verified',
+            ]);
         } else {
             // Clear stale MPIN verification state if MPIN login is disabled.
             $request->session()->forget([
@@ -123,11 +140,32 @@ class FieldAgentPortalController extends Controller
         return $this->logout($request);
     }
 
+    /**
+     * End impersonation without destroying the Admin's authenticated session.
+     * Normal Field Agent logout continues to invalidate the full session.
+     */
     private function logout(Request $request): RedirectResponse
     {
+        $impersonation = $request->session()->get(
+            'admin_field_agent_impersonation'
+        );
+
+        if (
+            is_array($impersonation)
+            && Auth::guard('admin')->check()
+            && (string) ($impersonation['admin_id'] ?? '') ===
+                (string) Auth::guard('admin')->id()
+        ) {
+            return app(
+                \App\Http\Controllers\Admin\FieldAgentImpersonationController::class
+            )->stop($request);
+        }
+
         Auth::guard('field_agent')->logout();
+
         $request->session()->invalidate();
         $request->session()->regenerateToken();
+
         $request->session()->forget([
             'field_agent_mpin_pending',
             'field_agent_mpin_verified',
